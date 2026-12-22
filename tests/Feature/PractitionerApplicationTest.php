@@ -210,6 +210,21 @@ test('a practitioner submission is stored, gets its AF-PCN-A1 form and notifies 
     expect(pracMailed(AdminApplicationSubmittedEmail::class, 'hcdarms2026@gmail.com'))->toBeFalse();
 });
 
+test('with the security check on, a full registration with a token Cloudflare accepts goes through to the application', function () {
+    config(['services.turnstile.site_key' => 'test-site-key', 'services.turnstile.secret_key' => 'test-secret-key']);
+    \Illuminate\Support\Facades\Http::fake(['challenges.cloudflare.com/*' => \Illuminate\Support\Facades\Http::response(['success' => true])]);
+
+    $this->post(route('register.store'), pracPayload([\App\Rules\Turnstile::FIELD => 'good-token']))
+        ->assertOk()
+        ->assertJson(['status' => 'pending']);
+
+    $pending = PendingRegistration::where('email', 'practitioner@example.com')->firstOrFail();
+    $this->get(route('register.verify', $pending->token))->assertOk();
+
+    expect(Application::where('user_id', User::where('email', 'practitioner@example.com')->value('id'))->exists())->toBeTrue();
+    \Illuminate\Support\Facades\Http::assertSentCount(1);
+});
+
 test('the server rejects a practitioner submission with fewer than three character references', function () {
     $payload = pracPayload();
     $payload['practitioner']['references'] = array_slice($payload['practitioner']['references'], 0, 2);
@@ -599,7 +614,9 @@ test('a FATPro submission notifies HCD Team Leads only', function () {
 
     $this->get(route('register.verify', $pending->token))->assertOk();
 
+    // Every HCD Team Lead, each in a separate (queued) email.
     expect(pracMailed(AdminApplicationSubmittedEmail::class, 'hcdarms2026@gmail.com'))->toBeTrue();
+    expect(pracMailed(AdminApplicationSubmittedEmail::class, 'mariarevelyn.galura@oshc.dole.gov.ph'))->toBeTrue();
     expect(pracMailed(AdminApplicationSubmittedEmail::class, 'oshc1987accreditation@gmail.com'))->toBeFalse();
 });
 
@@ -636,8 +653,9 @@ test('the sample seeder creates one pending practitioner and one pending consult
 
     // Re-running replaces the samples instead of duplicating them.
     $this->seed(\Database\Seeders\PractitionerTestApplicationSeeder::class);
+    // (The third is the accredited sample due for renewal — its own test.)
     expect(User::whereIn('email', $emails)->count())->toBe(2)
-        ->and(Application::whereIn('accreditation_type_id', [1, 2])->count())->toBe(2);
+        ->and(Application::whereIn('accreditation_type_id', [1, 2])->count())->toBe(3);
 
     $practitioner = Application::whereHas('user', fn ($q) => $q->where('email', $emails[0]))->firstOrFail();
     $consultant   = Application::whereHas('user', fn ($q) => $q->where('email', $emails[1]))->firstOrFail();
@@ -668,6 +686,26 @@ test('the Accreditation dashboard breaks out practitioner and consultant counts'
         ->assertOk()
         ->assertSee('Practitioner: 0 Pending · 0 Under Review')
         ->assertSee('Practitioner: 1 · Consultant: 0');
+});
+
+test('the Accreditation dashboard says when no interview slot is open, linking to Manage Interview Slots', function () {
+    InterviewSlot::query()->delete();
+
+    $dashboard = fn () => pracAs($this, $this->accVerifier)->get(route('admin.accreditation.dashboard'))->assertOk();
+    $button    = 'href="' . route('admin.accreditation.division.interviews.slots') . '" class="btn btn-sm btn-warning dash-slot-alert-btn"';
+
+    // None at all: under the title, before the counts.
+    $dashboard()
+        ->assertSeeInOrder(['<h3>Accreditation Portal Dashboard</h3>', 'No open interview slots.', $button, 'OSH Practitioner &amp; OSH Consultant'], false);
+
+    // Only a booked one and a past one: still nothing to book.
+    pracSlot(Carbon::now()->addDays(3)->toDateString(), '09:00', '10:00', ['application_id' => pracSubmit($this)->id]);
+    pracSlot(Carbon::yesterday()->toDateString(), '09:00', '10:00');
+    $dashboard()->assertSee('No open interview slots.');
+
+    // One open: no notice.
+    pracSlot(Carbon::now()->addDays(3)->toDateString(), '10:00', '11:00');
+    $dashboard()->assertDontSee('No open interview slots.')->assertDontSee('dash-slot-alert', false);
 });
 
 test('the division lists open for Accreditation admins only and hold practitioner applications HCD does not see', function () {
@@ -718,7 +756,7 @@ test('Recommendation / Payment covers every type for Accreditation but stays FAT
         ->assertOk()->assertDontSee($application->tracking_number);
 });
 
-test('the Accreditation sidebar shows Practitioner and a locked Consultant section', function () {
+test('the Accreditation sidebar opens the new-application and renewal lists of both types', function () {
     $html = pracAs($this, $this->accTeamLead)
         ->get(route('admin.accreditation.practitioner.new.pending'))
         ->assertOk()
@@ -726,8 +764,12 @@ test('the Accreditation sidebar shows Practitioner and a locked Consultant secti
 
     expect($html)->toContain('OSH Practitioner')
         ->toContain('OSH Consultant')
-        ->toContain('nav-locked')
+        ->not->toContain('nav-locked')
         ->toContain(route('admin.accreditation.practitioner.new.under_review'))
+        ->toContain(route('admin.accreditation.practitioner.renewal.pending'))
+        ->toContain(route('admin.accreditation.practitioner.renewal.under_review'))
+        ->toContain(route('admin.accreditation.consultant.renewal.pending'))
+        ->toContain(route('admin.accreditation.consultant.renewal.under_review'))
         ->toContain('Manage Interview Slots')
         ->not->toContain('Pending to Schedule');
 });
@@ -1894,6 +1936,10 @@ test('the registration page offers Consultant with its blue photo background and
         ->toContain('Consultant Documentary Requirements')
         // The form partial brings its own control styles, once; nothing on registration is locked.
         ->toContain('css/practitioner-fields.css')
+        // Review Details lists whatever is still missing beside the button.
+        ->toContain('<div id="missingFieldsNotice" class="mf-box" role="alert" aria-live="polite" hidden></div>')
+        ->toContain('js/missing-fields.js')
+        ->toContain('css/missing-fields.css')
         ->not->toContain('Not on the renewal form')
         ->not->toContain('<fieldset class="prac-fieldset" disabled');
     expect(substr_count($html, 'css/practitioner-fields.css'))->toBe(1);
@@ -2030,6 +2076,137 @@ test('region and city are picked from the Philippine list, and the server holds 
     expect(substr_count($renewal, 'js/ph-fields.js'))->toBe(1);
 });
 
+test('the contact and telephone numbers are held to FATPro registration\'s formats', function () {
+    // On the form: the same limits and messages as FATPro's mobile and telephone fields.
+    $html = $this->get(route('register'))->assertOk()->getContent();
+    expect($html)
+        ->toMatch('/name="practitioner\[profile\]\[contact_number\]"[^>]*maxlength="13"[^>]*data-ph-contact="mobile"/')
+        ->toMatch('/name="practitioner\[profile\]\[home_telephone_no\]"[^>]*pattern="\[0-9\]\{10\}" maxlength="10"[^>]*data-ph-contact="landline"/')
+        ->toMatch('/name="practitioner\[profile\]\[company_telephone_no\]"[^>]*pattern="\[0-9\]\{10\}" maxlength="10"[^>]*data-ph-contact="landline"/')
+        // Every character reference card, the ones added later included (the template).
+        ->toMatch('/name="practitioner\[references\]\[__IDX__\]\[contact_number\]"[^>]*maxlength="13"[^>]*data-ph-contact="mobile"/')
+        ->toContain('Enter a valid PH mobile number (e.g. 09171234567).')
+        ->toContain('Enter a valid 10-digit telephone number (e.g. 0281234567).')
+        ->not->toContain('e.g. 8123-4567');
+    expect(substr_count($html, 'js/ph-fields.js'))->toBe(1);
+
+    // On the server: refused with FATPro's wording.
+    $this->postJson(route('register.store'), pracPayload(['email' => 'bad-phones@example.com', 'practitioner' => [
+        'profile' => [
+            'contact_number' => '0917-123-4567', 'home_telephone_no' => '8123-4567', 'company_telephone_no' => '02812345678',
+        ],
+        'references' => [2 => ['contact_number' => '094556645']],
+    ]]))
+        ->assertStatus(422)
+        ->assertJsonValidationErrors([
+            'practitioner.profile.contact_number'       => 'must be a valid PH mobile number (e.g. 09171234567 or +639171234567).',
+            'practitioner.profile.home_telephone_no'    => 'must be a valid 10-digit number (e.g. 0281234567).',
+            'practitioner.profile.company_telephone_no' => 'must be a valid 10-digit number (e.g. 0281234567).',
+            'practitioner.references.2.contact_number'  => 'Each character reference\'s contact number must be a valid PH mobile number',
+        ])
+        ->assertJsonMissingValidationErrors(['practitioner.references.0.contact_number', 'practitioner.references.1.contact_number']);
+
+    // The tracking page's correction holds them to the same formats.
+    $service = app(\App\Services\PractitionerApplicationService::class);
+    $request = \Illuminate\Http\Request::create('/', 'POST', ['practitioner' => ['profile' => ['home_telephone_no' => '8123-4567']]]);
+    $rules   = array_intersect_key($service->correctionRules($request), array_flip(['practitioner.profile.home_telephone_no']));
+    expect(\Illuminate\Support\Facades\Validator::make($request->all(), $rules, $service->messages())->errors()->first('practitioner.profile.home_telephone_no'))
+        ->toBe('The home telephone number must be a valid 10-digit number (e.g. 0281234567).');
+
+    // Accepted in those formats, +639 included.
+    $numbers     = ['contact_number' => '+639171234567', 'home_telephone_no' => '0281234567', 'company_telephone_no' => '0288881000'];
+    $application = pracSubmit($this, ['practitioner' => ['profile' => $numbers]]);
+    expect($application->user->individualProfile->only(array_keys($numbers)))->toBe($numbers);
+});
+
+test('the PSIC code typed on the form is stored and printed on the AF-PCN-A1, and N/A when left blank', function () {
+    // Review Details.
+    $preview = fn (array $workplace) => $this->postJson(route('register.practitioner.preview'), [
+        'accreditation_type_id' => config('accreditation.types.practitioner'),
+        'practitioner'          => ['workplace' => $workplace],
+    ])->assertOk()->json('html');
+
+    expect($preview(['psic_code' => 'F4100']))->toMatch('/PSIC Code:<\/span>\s*<span class="af-value[^"]*">F4100</')
+        // First in the shaded row with Region, GEO Code and Zip Code, as printed.
+        ->toMatch('/<tr class="af-shade">\s*<td\s*>\s*<span class="af-label af-label-strong">PSIC Code:.*?Region:.*?GEO Code:.*?Zip Code:/s')
+        ->and($preview(['psic_code' => '']))->toMatch('/PSIC Code:<\/span>\s*<span class="af-value[^"]*">N\/A</');
+
+    // Submitted: stored with the workplace, and on the generated form.
+    $application = pracSubmit($this, ['practitioner' => ['workplace' => ['psic_code' => 'F4100']]]);
+    expect($application->user->individualProfile->workplaceProfile->psic_code)->toBe('F4100')
+        ->and(\App\Support\PractitionerForm::fromApplication($application->fresh())['field']['psic'])->toBe('F4100');
+});
+
+test('the seeded accredited practitioner (cooperflg2026@gmail.com) is due for renewal and opens a filled-in Renewal page', function () {
+    // Run twice: re-seeding replaces the samples rather than failing on them.
+    $this->seed(\Database\Seeders\PractitionerTestApplicationSeeder::class);
+    $this->seed(\Database\Seeders\PractitionerTestApplicationSeeder::class);
+
+    $cooper        = User::where('email', 'cooperflg2026@gmail.com')->firstOrFail();
+    $accreditation = \App\Models\Accreditation::where('user_id', $cooper->id)->sole();
+    $application   = $accreditation->application;
+
+    // Accredited three years ago as an OSH Practitioner, still active, about to expire.
+    expect($application->accreditation_type_id)->toBe((int) config('accreditation.types.practitioner'))
+        ->and($application->application_type)->toBe('new')
+        ->and($application->latestStatus->status->name)->toBe('Approved')
+        ->and($application->documents()->where('status', '!=', 'approved')->exists())->toBeFalse()
+        ->and($accreditation->status)->toBe('active')
+        ->and($accreditation->accreditation_number)->toMatch('/^1033-\d{6}-1951$/')
+        ->and((int) Carbon::today()->diffInDays($accreditation->validity_date))->toBeBetween(43, 45)
+        ->and($accreditation->released_at)->not->toBeNull()
+        ->and(Storage::disk('local')->get($accreditation->scanned_certificate))->toStartWith('%PDF')
+        ->and(Storage::disk('local')->exists($accreditation->id_card))->toBeTrue()
+        ->and($application->payment->proof_of_payment_status)->toBe('approved')
+        ->and(\App\Models\PctEntry::where('application_id', $application->id)->whereNotNull('completed_at')->count())->toBe(9)
+        ->and($cooper->usesPractitionerPortal())->toBeTrue();
+
+    // The 3- and 2-month reminders count as sent: the daily check emails nothing yet.
+    $this->artisan('accreditation:expiry-check')->assertSuccessful();
+    expect(pracMailed(\App\Mail\AccreditationExpiryReminderEmail::class, 'cooperflg2026@gmail.com'))->toBeFalse()
+        ->and($accreditation->fresh()->status)->toBe('active');
+
+    // The Renewal page, filled in from that application, with the certificate on file.
+    $this->actingAs($cooper)->get(route('applicant.dashboard'))->assertOk();
+    $this->get(route('applicant.practitioner.renewal'))->assertOk()
+        ->assertSee($accreditation->accreditation_number)
+        ->assertSee('value="Flagger"', false)
+        ->assertSee('MetroBuild Construction Corp.')
+        ->assertSee(route('applicant.practitioner.renewal.certificate'));
+    $this->get(route('applicant.practitioner.renewal.certificate'))->assertOk();
+
+    // The admins see a complete, approved application.
+    pracAs($this, $this->accTeamLead)->get(route('admin.accreditation.practitioner.show', $application))->assertOk();
+
+    // The two pending samples are untouched.
+    expect(User::whereIn('email', ['queeniefrancisco2002@gmail.com', 'queenief102702@gmail.com'])->get()
+        ->map(fn ($user) => $user->applications()->sole()->latestStatus->status->name)->all())
+        ->toBe(['Submitted', 'Submitted']);
+});
+
+test('the AF-PCN-A1 profile is arranged as on the printed form, each address two rows tall beside the personal details', function () {
+    $html = $this->postJson(route('register.practitioner.preview'), [
+        'accreditation_type_id' => config('accreditation.types.practitioner'),
+        'practitioner'          => [],
+    ])->assertOk()->json('html');
+
+    // A cell: optional colspan / rowspan, then its label.
+    $cell = fn (string $label, int $span = 1, int $rows = 1) => '<td\s*'
+        . ($span > 1 ? 'colspan="' . $span . '"\s*' : '')
+        . ($rows > 1 ? 'rowspan="' . $rows . '"\s*' : '')
+        . '>\s*<span class="af-label[^"]*">' . preg_quote($label, '/');
+    $row = fn (array $cells) => '/<tr>\s*' . implode('.*?<\/td>\s*', $cells) . '/s';
+
+    expect($html)
+        ->toMatch($row([$cell('City Address', 2, 2), $cell('Date of Birth:'), $cell('Citizenship:', 3)]))
+        ->toMatch($row([$cell('Height (cm):'), $cell('Religion:', 3)]))
+        ->toMatch($row([$cell('Home/Provincial Address', 2, 2), $cell('Weight (kg):'), $cell('TIN No.:', 2, 2), $cell('PRC No. (if any):', 1, 2)]))
+        ->toMatch($row([$cell('Blood Type:')]))
+        ->toMatch($row([$cell('Business Address', 2, 2), $cell('SSS/GSIS No.:'), $cell('Cellular Phone No. (if any):', 3)]))
+        ->toMatch($row([$cell('Home No.:', 2), $cell('Co. Tel No.:', 2)]))
+        ->toMatch($row([$cell('Nature of Business', 2), $cell('E-mail:', 2), $cell('Fax No.:', 2)]));
+});
+
 /** An accredited applicant's renewal page, as that applicant on a fresh session. */
 function pracRenewalPage($test, User $user)
 {
@@ -2074,11 +2251,10 @@ test('the renewal form comes filled in from the last application, with what the 
     $html = pracRenewalPage($this, $practitioner)
         ->assertOk()
         ->assertSee('Renewal of Accreditation')
-        ->assertSee('Online submission of renewals is not yet available.')
-        // The accreditation being renewed: first issued 11/03/2026, no renewal yet.
+        // The accreditation being renewed: first issued November 03, 2026, no renewal yet.
         ->assertSee('1033-261103-1951')
-        ->assertSee('11/03/2026')
-        ->assertSee('11/03/2029')
+        ->assertSee('November 03, 2026')
+        ->assertSee('November 03, 2029')
         ->getContent();
 
     // Filled in from the application: person, profile, work, trainings, lectures, skills.
@@ -2126,10 +2302,28 @@ test('the renewal form comes filled in from the last application, with what the 
         ->toMatch('/name="documents\[PCR_06\]"[^>]*disabled/')
         ->toMatch('/name="documents\[PCR_07\]"[^>]*disabled/');
 
-    // Review Details only: it cannot be submitted yet.
+    // Item 4's hours, short; item 5's full list in a modal opened from its "View list" (and only item 5 has one).
+    expect($html)
+        ->toContain('At least 16 hours a year, or 48 hours in 3 years')
+        ->toContain('data-bs-target="#proofOfOshModal"')
+        ->toContain('id="proofOfOshModal"')
+        ->toContain('Report on Safety Organization (RSO)')
+        ->toContain('Annual Medical Report (AMR)')
+        ->toContain('marked received by DOLE')
+        // One file input, so the note and the modal both say to merge them into one PDF.
+        ->toContain('Merge them into one PDF file, as only one file can be uploaded.')
+        ->toContain('<strong>Merge them into one PDF file</strong>')
+        ->and(substr_count($html, 'View list'))->toBe(1)
+        // Outside the panels (an .x_panel moves on hover, trapping a modal under its backdrop): after the last one.
+        ->and(strpos($html, 'id="proofOfOshModal"'))->toBeGreaterThan(strpos($html, 'data-renewal-review-body'));
+
+    // Review Details, then Submit to the store route. Anything still missing is listed beside them.
     expect($html)->toContain('data-renewal-review')
-        ->toMatch('/<button[^>]*disabled>\s*<i[^>]*><\/i> Submit Renewal Application/')
-        ->toContain('<form id="practitionerRenewalForm" novalidate>');   // posts nowhere
+        ->toContain('<div id="renewalMissingFields" class="mf-box" role="alert" aria-live="polite" hidden></div>')
+        ->toContain('js/missing-fields.js')
+        ->toMatch('/<button type="submit"[^>]*data-renewal-submit>/')
+        ->toContain('action="' . route('applicant.practitioner.renewal.store') . '"')
+        ->not->toContain('not yet available');
 });
 
 test('Review Details renders the AF-PCR-A2 renewal form from what is in the form', function () {
@@ -2268,4 +2462,403 @@ test('only an active or expired accreditation can be renewed, and the renewal pa
         $this->flushSession();
         $this->actingAs($fatpro)->get($url)->assertRedirect(route('applicant.dashboard'));
     }
+});
+
+/* ═══ Renewal submission and process ═══════════════════════════════════════ */
+
+/** The first $mailable matching $match, sent directly or queued. */
+function pracMail(string $mailable, \Closure $match): ?object
+{
+    return Mail::sent($mailable, $match)->first() ?? Mail::queued($mailable, $match)->first();
+}
+
+/** An accredited practitioner — or consultant — (accredited on 2026-11-03), and their accreditation. */
+function pracAccredited($test, bool $consultant = false): array
+{
+    Carbon::setTestNow(Carbon::parse('2026-11-03 09:00:00'));
+
+    $application = $consultant ? consSubmit($test) : pracSubmit($test);
+    pracAccredit($test, $application);
+
+    return [$application->fresh()->user, $application->fresh()->accreditation];
+}
+
+/** A complete renewal form: its fields, the picture and the checklist (PCR_xx). */
+function pracRenewalForm(array $override = [], bool $employerChanged = false, bool $withCertificate = true): array
+{
+    $pdf       = fn (string $name) => UploadedFile::fake()->create("{$name}.pdf", 60, 'application/pdf');
+    $documents = ['PCR_02' => $pdf('summary'), 'PCR_04' => $pdf('attendance'), 'PCR_05' => $pdf('proof')];
+    if ($withCertificate) {
+        $documents['PCR_03'] = $pdf('certificate');
+    }
+    if ($employerChanged) {
+        $documents['PCR_06'] = $pdf('employment');
+        $documents['PCR_07'] = $pdf('duties');
+    }
+
+    $form = pracRenewalInput($override);
+    $form['practitioner']['profile']['photo'] = UploadedFile::fake()->image('photo.jpg', 300, 300);
+
+    return $form + ['renewal' => ['employer_changed' => $employerChanged ? '1' : '0'], 'documents' => $documents];
+}
+
+/** Submit the renewal from the portal, as practitioner-renewal.js posts it. */
+function pracRenew($test, User $user, array $form)
+{
+    $test->flushSession();
+
+    return $test->actingAs($user)->postJson(route('applicant.practitioner.renewal.store'), $form);
+}
+
+function pracRenewal(User $user): Application
+{
+    return Application::where('user_id', $user->id)->where('application_type', 'renewal')->latest('id')->firstOrFail();
+}
+
+/** Start the evaluation and approve every document, expecting $action back. */
+function pracApproveRenewal($test, Application $renewal, string $action): void
+{
+    pracAs($test, $test->accVerifier)->post(route('admin.accreditation.practitioner.start', $renewal))->assertSessionHas('success');
+
+    pracAs($test, $test->accVerifier)
+        ->postJson(route('admin.accreditation.practitioner.finalize_evaluation', $renewal), [
+            'evaluations' => $renewal->documents()->get()->map(fn ($doc) => ['id' => $doc->id, 'status' => 'approved'])->all(),
+        ])
+        ->assertOk()
+        ->assertJson(['action' => $action]);
+}
+
+test('an accredited practitioner submits a renewal from the portal: its own application, the AF-PCR-A2 generated, what the form locks carried over', function () {
+    [$user, $accreditation] = pracAccredited($this);
+    Carbon::setTestNow(Carbon::parse('2029-09-17 09:00:00')); // Monday
+
+    pracRenew($this, $user, pracRenewalForm())
+        ->assertOk()
+        ->assertJson(['status' => 'ok', 'redirect' => route('applicant.practitioner.renewal')]);
+
+    $renewal = pracRenewal($user);
+    expect($renewal->accreditation_type_id)->toBe($accreditation->accreditation_type_id)
+        ->and($renewal->tracking_number)->toMatch('/^ARMS2029-[A-Z]{2}\d{4}$/')
+        ->and($renewal->latestStatus->status->name)->toBe('Submitted')
+        ->and($renewal->practitionerProfile->employer_changed)->toBeFalse()
+        ->and($renewal->skipsInterview())->toBeTrue()
+        ->and($renewal->renewedAccreditation()->is($accreditation))->toBeTrue()
+        // The renewal checklist under the type's own codes, with the generated AF-PCR-A2.
+        ->and($renewal->documents()->with('documentField')->get()->pluck('documentField.code')->sort()->values()->all())
+        ->toBe(['PRAC_R00', 'PRAC_R02', 'PRAC_R03', 'PRAC_R04', 'PRAC_R05']);
+
+    $form = $renewal->practitionerProfile->application_form_path;
+    Storage::disk('local')->assertExists($form);
+    expect(basename($form))->toBe('AF-PCR-A2_' . $renewal->tracking_number . '.pdf');
+
+    // Edited answers from the form; locked ones carried over, whatever was posted for them.
+    ['core' => $core, 'data' => $data] = \App\Support\PractitionerForm::storedValues($renewal->fresh());
+    expect($data['sections']['work'][0]['company'])->toBe('New Company Inc.')
+        ->and($data['sections']['awards'][0]['description'])->toBe('Zero lost-time accidents')
+        ->and($data['sections']['education'][0]['school_name_address'])->toBe('UP Diliman')
+        ->and($data['sections']['references'])->toHaveCount(3)
+        ->and($core['birthday'])->toBe('1990-01-15')
+        ->and($core['city'])->toBe('Pasig City')
+        // The first application keeps its own rows.
+        ->and(\App\Support\PractitionerForm::storedValues($accreditation->application->fresh())['data']['sections']['work'][0]['company'])
+        ->toBe('ABC Builders');
+
+    // The confirmation (linking to the portal, not the tracking page) and every Accreditation admin told.
+    expect(pracMail(\App\Mail\ApplicationSubmittedEmail::class, fn ($m) => $m->trackingNumber === $renewal->tracking_number
+            && $m->trackUrl === route('applicant.practitioner.renewal')))->not->toBeNull()
+        ->and(pracMail(AdminApplicationSubmittedEmail::class, fn ($m) => $m->application->is($renewal) && $m->hasTo($this->accVerifier->email)))->not->toBeNull();
+
+    // The portal now follows the renewal; a second one is refused.
+    pracRenewalPage($this, $user)->assertOk()
+        ->assertSee($renewal->tracking_number)
+        ->assertSee($accreditation->accreditation_number)
+        ->assertDontSee('data-renewal-submit', false);
+    pracRenew($this, $user, pracRenewalForm())->assertStatus(422)
+        ->assertJson(['message' => 'You already have a renewal application in progress.']);
+    expect(Application::where('user_id', $user->id)->where('application_type', 'renewal')->count())->toBe(1);
+
+    // The public tracking page leaves it to the portal.
+    $this->get(route('track', ['tracking_number' => $renewal->tracking_number]))->assertRedirect(route('track'));
+
+    // The admins find it in the renewal list only.
+    pracAs($this, $this->accTeamLead)->get(route('admin.accreditation.practitioner.renewal.pending'))->assertOk()->assertSee($renewal->tracking_number);
+    pracAs($this, $this->accTeamLead)->get(route('admin.accreditation.practitioner.new.pending'))->assertOk()
+        ->assertViewHas('applications', fn ($apps) => ! $apps->contains('id', $renewal->id));
+    pracAs($this, $this->accTeamLead)->get(route('admin.accreditation.practitioner.show', $renewal))->assertOk()
+        ->assertSee('Renewing Accreditation')
+        ->assertSee($accreditation->accreditation_number)
+        ->assertSee('No — interview skipped');
+});
+
+test('the renewal asks for the picture and the checklist; items 6 – 7 only after a change of employer; item 3 is copied when the certificate is on file', function () {
+    [$user, $accreditation] = pracAccredited($this);
+    Carbon::setTestNow(Carbon::parse('2029-09-17 09:00:00'));
+
+    $missing = pracRenewalForm();
+    unset($missing['documents']['PCR_02'], $missing['practitioner']['profile']['photo'], $missing['renewal']);
+    pracRenew($this, $user, $missing)->assertStatus(422)
+        ->assertJsonValidationErrors(['documents.PCR_02', 'practitioner.profile.photo', 'renewal.employer_changed']);
+
+    $changed = pracRenewalForm([], employerChanged: true);
+    unset($changed['documents']['PCR_06']);
+    pracRenew($this, $user, $changed)->assertStatus(422)
+        ->assertJsonValidationErrors(['documents.PCR_06'])
+        ->assertJsonMissingValidationErrors(['documents.PCR_07']);
+
+    expect(Application::where('application_type', 'renewal')->exists())->toBeFalse();
+
+    // The last certificate on file: item 3 is not asked for, but filed as a copy of it.
+    Storage::disk('local')->put('certificates/scanned.pdf', '%PDF-1.4 certificate');
+    $accreditation->update(['scanned_certificate' => 'certificates/scanned.pdf']);
+
+    pracRenew($this, $user, pracRenewalForm([], withCertificate: false))->assertOk();
+
+    $item3 = pracRenewal($user)->documents()->whereHas('documentField', fn ($q) => $q->where('code', 'PRAC_R03'))->with('userDocument')->sole();
+    expect($item3->userDocument->file_path)->not->toBe('certificates/scanned.pdf')
+        ->and(Storage::disk('local')->get($item3->userDocument->file_path))->toBe('%PDF-1.4 certificate');
+});
+
+test('a renewal with no change of employer skips the interview, is paid from the portal, and keeps its sequence number with the new date', function () {
+    [$user, $accreditation] = pracAccredited($this);
+    expect($accreditation->accreditation_number)->toBe('1033-261103-1951');
+
+    Carbon::setTestNow(Carbon::parse('2029-09-17 09:00:00'));
+    pracRenew($this, $user, pracRenewalForm())->assertOk();
+    $renewal = pracRenewal($user);
+
+    // All approved: For Recommendation, no interview — PCT Steps 4 – 5 skipped, Step 6 running.
+    pracApproveRenewal($this, $renewal, 'proceed_to_recommendation');
+    $renewal = $renewal->fresh();
+    expect($renewal->latestStatus->status->name)->toBe('For Recommendation')
+        ->and($renewal->interview)->toBeNull();
+
+    $steps = collect(app(PctService::class)->getSummary($renewal)['steps'])->keyBy('number');
+    expect($steps[3]['status'])->toBe('completed')
+        ->and($steps[4]['status'])->toBe('skipped')
+        ->and($steps[5]['status'])->toBe('skipped')
+        ->and($steps[6]['status'])->toBe('active');
+
+    $passed = pracMail(\App\Mail\PractitionerInterviewPassedEmail::class, fn ($m) => $m->application->is($renewal));
+    expect($passed)->not->toBeNull()
+        ->and($passed->envelope()->subject)->toContain('Your Renewal Documents Are Approved')
+        ->and($passed->render())->toContain('no interview is needed')->toContain(route('applicant.practitioner.renewal'));
+
+    // Recommendation, then the proof of payment — uploaded in the portal, not on the tracking page.
+    pracAs($this, $this->accVerifier)->post(route('admin.accreditation.practitioner.upload_recommendation', $renewal), [
+        'signed_recommendation_letter' => UploadedFile::fake()->create('signed.pdf', 80, 'application/pdf'),
+    ])->assertSessionHas('success');
+
+    $this->post(route('track.submit_payment'), [
+        'tracking_number'  => $renewal->tracking_number,
+        'proof_of_payment' => UploadedFile::fake()->create('receipt.pdf', 40, 'application/pdf'),
+    ])->assertSessionHas('error', 'Application not found.');
+
+    pracRenewalPage($this, $user)->assertOk()->assertSee(route('applicant.practitioner.renewal.payment'));
+    $this->actingAs($user)->post(route('applicant.practitioner.renewal.payment'), [
+        'proof_of_payment' => UploadedFile::fake()->create('receipt.pdf', 40, 'application/pdf'),
+    ])->assertSessionHas('success');
+    expect($renewal->fresh()->latestStatus->status->name)->toBe('Payment Verification');
+
+    // Validated: the sequence kept with today's date, valid 3 years; the renewed one expires.
+    pracAs($this, $this->accVerifier)->post(route('admin.accreditation.practitioner.evaluate_payment', $renewal), ['proof_of_payment_status' => 'approved'])
+        ->assertSessionHas('success');
+
+    $renewed = $renewal->fresh()->accreditation;
+    expect($renewed->accreditation_number)->toBe('1033-290917-1951')
+        ->and($renewed->status)->toBe('active')
+        ->and($renewed->date_of_accreditation->toDateString())->toBe('2029-09-17')
+        ->and($renewed->validity_date->toDateString())->toBe('2032-09-17')
+        ->and($accreditation->fresh()->status)->toBe('expired');
+
+    // The certificate is the renewal template; the portal follows the renewal until it is released.
+    pracAs($this, $this->accVerifier)->get(route('admin.accreditation.practitioner.certificate', $renewal))->assertOk();
+    pracRenewalPage($this, $user)->assertOk()->assertSee('Certificate and ID Card Being Prepared');
+
+    pracAs($this, $this->accVerifier)->post(route('admin.accreditation.practitioner.certificate_files.upload', $renewal), [
+        'scanned_certificate' => UploadedFile::fake()->create('cert.pdf', 80, 'application/pdf'),
+        'id_card'             => UploadedFile::fake()->create('id.pdf', 40, 'application/pdf'),
+    ])->assertSessionHas('success');
+    pracAs($this, $this->accVerifier)->post(route('admin.accreditation.practitioner.release', $renewal))->assertSessionHas('success');
+
+    // Released: the portal offers the next renewal, of the new accreditation.
+    pracRenewalPage($this, $user)->assertOk()->assertSee('1033-290917-1951')->assertSee('data-renewal-submit', false);
+});
+
+test('a renewal with a change of employer or position is interviewed, booked from the portal', function () {
+    [$user] = pracAccredited($this);
+    Carbon::setTestNow(Carbon::parse('2029-09-17 09:00:00'));
+
+    pracRenew($this, $user, pracRenewalForm([], employerChanged: true))->assertOk();
+    $renewal = pracRenewal($user);
+    expect($renewal->practitionerProfile->employer_changed)->toBeTrue()
+        ->and($renewal->skipsInterview())->toBeFalse()
+        ->and($renewal->documents()->with('documentField')->get()->pluck('documentField.code')->all())
+        ->toContain('PRAC_R06', 'PRAC_R07');
+
+    pracApproveRenewal($this, $renewal, 'proceed_to_interview');
+    expect($renewal->fresh()->latestStatus->status->name)->toBe('Scheduled for Interview')
+        ->and(pracMail(InterviewSlotSelectionEmail::class, fn ($m) => $m->application->is($renewal)))->not->toBeNull();
+
+    $slot = pracSlot('2029-09-20', '09:00', '10:30');
+    pracRenewalPage($this, $user)->assertOk()->assertSee(route('applicant.practitioner.renewal.interview'));
+
+    $this->actingAs($user)->post(route('applicant.practitioner.renewal.interview'), ['slot_id' => $slot->id])->assertSessionHas('success');
+    expect($renewal->fresh()->interview?->interview_date->toDateString())->toBe('2029-09-20')
+        ->and($slot->fresh()->application_id)->toBe($renewal->id)
+        ->and(pracMail(InterviewScheduleEmail::class, fn ($m) => $m->application->is($renewal)))->not->toBeNull();
+
+    pracAs($this, $this->accVerifier)->post(route('admin.accreditation.practitioner.start_interview', $renewal));
+    pracAs($this, $this->accVerifier)->post(route('admin.accreditation.practitioner.stop_interview', $renewal));
+    pracAs($this, $this->accVerifier)->post(route('admin.accreditation.practitioner.interview_result', $renewal), ['result' => 'passed'])
+        ->assertSessionHas('success');
+
+    $renewal = $renewal->fresh();
+    expect($renewal->latestStatus->status->name)->toBe('For Recommendation');
+    $steps = collect(app(PctService::class)->getSummary($renewal)['steps'])->keyBy('number');
+    expect($steps[4]['status'])->toBe('completed')->and($steps[5]['status'])->toBe('completed');
+});
+
+test('a rejected AF-PCR-A2 comes back to the portal as the renewal form, and is corrected and generated again', function () {
+    [$user] = pracAccredited($this);
+    Carbon::setTestNow(Carbon::parse('2029-09-17 09:00:00'));
+    pracRenew($this, $user, pracRenewalForm())->assertOk();
+    $renewal = pracRenewal($user);
+
+    pracAs($this, $this->accVerifier)->post(route('admin.accreditation.practitioner.start', $renewal));
+    $formDoc = $renewal->documents()->whereHas('documentField', fn ($q) => $q->where('code', 'PRAC_R00'))->sole();
+    pracAs($this, $this->accVerifier)->postJson(route('admin.accreditation.practitioner.finalize_evaluation', $renewal), [
+        'evaluations' => $renewal->documents()->get()->map(fn ($doc) => [
+            'id' => $doc->id, 'status' => $doc->is($formDoc) ? 'rejected' : 'approved', 'remarks' => $doc->is($formDoc) ? 'Wrong contact number' : null,
+        ])->all(),
+    ])->assertJson(['action' => 'rejection_sent']);
+
+    expect(pracMail(DocumentRejectionEmail::class, fn ($m) => $m->application->is($renewal))?->render())
+        ->toContain(route('applicant.practitioner.renewal'));
+
+    pracRenewalPage($this, $user)->assertOk()
+        ->assertSee('Wrong contact number')
+        ->assertSee('Correct your answers below')
+        ->assertSee(route('applicant.practitioner.renewal.resubmit'));
+
+    $corrected = pracRenewalInput(['practitioner' => ['profile' => ['contact_number' => '09998887777']]]);
+    $this->actingAs($user)->post(route('applicant.practitioner.renewal.resubmit'), $corrected)->assertSessionHas('success');
+
+    $renewal = $renewal->fresh();
+    ['core' => $core, 'data' => $data] = \App\Support\PractitionerForm::storedValues($renewal);
+    expect($renewal->latestStatus->status->name)->toBe('Under Evaluation')
+        ->and($formDoc->fresh()->status)->toBe('pending')
+        ->and($data['profile']['contact_number'])->toBe('09998887777')
+        // Still carried over, still no interview.
+        ->and($data['sections']['education'][0]['school_name_address'])->toBe('UP Diliman')
+        ->and($core['birthday'])->toBe('1990-01-15')
+        ->and($renewal->practitionerProfile->employer_changed)->toBeFalse();
+    Storage::disk('local')->assertExists($renewal->practitionerProfile->application_form_path);
+});
+
+test('the OSH Consultant renews the same way, under its own codes and lists', function () {
+    [$user] = pracAccredited($this, consultant: true);
+    Carbon::setTestNow(Carbon::parse('2029-09-17 09:00:00'));
+
+    pracRenew($this, $user, pracRenewalForm())->assertOk();
+    $renewal = pracRenewal($user);
+
+    expect($renewal->isConsultant())->toBeTrue()
+        ->and($renewal->documents()->with('documentField')->get()->pluck('documentField.code')->sort()->values()->all())
+        ->toBe(['CONS_R00', 'CONS_R02', 'CONS_R03', 'CONS_R04', 'CONS_R05'])
+        ->and($renewal->adminPendingUrl())->toBe(route('admin.accreditation.consultant.renewal.pending'));
+
+    pracAs($this, $this->accTeamLead)->get(route('admin.accreditation.consultant.renewal.pending'))->assertOk()->assertSee($renewal->tracking_number);
+    pracAs($this, $this->accTeamLead)->get(route('admin.accreditation.practitioner.renewal.pending'))->assertOk()
+        ->assertViewHas('applications', fn ($apps) => ! $apps->contains('id', $renewal->id));
+
+    // The new-application checklist never shows the renewal's, nor the other way round.
+    $consultant = (int) config('accreditation.types.consultant');
+    expect(\App\Models\DocumentField::forAccreditationType($consultant)->keys()->all())->not->toContain('CONS_R02')
+        ->and(\App\Models\DocumentField::forAccreditationType($consultant, 'renewal')->keys()->all())->not->toContain('CONS_01');
+});
+
+test('a practitioner profile shows their accreditation type, not Admin, and their latest application form: the AF-PCN-A1, then the AF-PCR-A2 once renewed', function () {
+    [$user, $accreditation] = pracAccredited($this);
+    $application = $accreditation->application;
+
+    $this->actingAs($user)->get(route('profile.index'))
+        ->assertOk()
+        ->assertViewHas('accountLabel', 'OSH Practitioner')
+        ->assertViewHas('applicationForm', fn ($form) => $form?->is($application))
+        ->assertSee('DOLE-BWC AF-PCN-A1')
+        ->assertSee($application->tracking_number);
+
+    $this->actingAs($user)->get(route('profile.application_form'))
+        ->assertOk()
+        ->assertHeader('Content-Disposition', 'inline; filename="AF-PCN-A1_' . $application->tracking_number . '.pdf"');
+
+    Carbon::setTestNow(Carbon::parse('2029-09-17 09:00:00'));
+    pracRenew($this, $user, pracRenewalForm())->assertOk();
+    $renewal = pracRenewal($user);
+
+    $this->actingAs($user)->get(route('profile.index'))
+        ->assertOk()
+        ->assertViewHas('applicationForm', fn ($form) => $form?->is($renewal))
+        ->assertSee('DOLE-BWC AF-PCR-A2')
+        ->assertSee($renewal->tracking_number);
+
+    $this->actingAs($user)->get(route('profile.application_form'))
+        ->assertOk()
+        ->assertHeader('Content-Disposition', 'inline; filename="AF-PCR-A2_' . $renewal->tracking_number . '.pdf"');
+});
+
+test('the profile badge is the account type: OSH Consultant, a FATPro profile type, or Admin', function () {
+    [$consultant] = pracAccredited($this, consultant: true);
+    $this->actingAs($consultant)->get(route('profile.index'))->assertViewHas('accountLabel', 'OSH Consultant');
+
+    $fatpro = User::create([
+        'email'        => 'fatpro-profile@example.com',
+        'password'     => bcrypt('Secret1234'),
+        'role_id'      => \App\Models\Role::where('name', 'Applicant')->value('id'),
+        'profile_type' => 'Individual',
+    ]);
+    $this->actingAs($fatpro)->get(route('profile.index'))
+        ->assertOk()
+        ->assertViewHas('accountLabel', 'Individual')
+        ->assertViewHas('applicationForm', null);
+    $this->actingAs($fatpro)->get(route('profile.application_form'))->assertNotFound();
+
+    pracAs($this, $this->hcdTeamLead)->get(route('profile.index'))->assertViewHas('accountLabel', 'Admin');
+});
+
+test('both renewal pages open with one Current Accreditation card (what it is an accreditation as, first accredited, last renewed), without the gold icon', function () {
+    [$user, $accreditation] = pracAccredited($this);
+
+    pracRenewalPage($this, $user)
+        ->assertOk()
+        ->assertSeeInOrder([
+            'Current Accreditation',
+            'Renewal of Accreditation as', 'OSH Practitioner',
+            'Accreditation Number', $accreditation->accreditation_number,
+            'Date Accredited', $accreditation->date_of_accreditation->format('F d, Y'),
+            'Date of Last Renewal', 'N/A',
+            'Validity Period', $accreditation->validity_date->format('F d, Y'),
+            'Status', 'Active',
+            'Renewal Application Form',
+        ])
+        ->assertDontSee('Accreditation to Renew')
+        ->assertDontSee('pr-gold', false);
+
+    // FATPro's renewal page (the seeded accredited FATPro).
+    $fatpro         = User::where('email', 'kevin25.cloudspace@gmail.com')->firstOrFail();
+    $fatproAccredit = $fatpro->accreditations()->latest('id')->firstOrFail();
+
+    $this->flushSession();
+    $this->actingAs($fatpro)->get(route('applicant.renewal.index'))
+        ->assertOk()
+        ->assertSeeInOrder([
+            'Current Accreditation',
+            'Renewal of Accreditation as', 'First Aid Training Provider',
+            'Accreditation Number', $fatproAccredit->accreditation_number,
+            'Date Accredited', $fatproAccredit->date_of_accreditation->format('F d, Y'),
+            'Date of Last Renewal', 'N/A',
+            'Application Type',
+        ])
+        ->assertDontSee('Accreditation to Renew')
+        ->assertDontSee('fa-award text-warning me-2"></i>Current Accreditation', false);
 });

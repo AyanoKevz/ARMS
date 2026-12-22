@@ -8,13 +8,16 @@ use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Storage;
 use App\Mail\PasswordChangedEmail;
+use App\Models\User;
+use App\Services\PractitionerApplicationService;
+use App\Support\AdminAccess;
 
 class ProfileController extends Controller
 {
     /**
      * Show the profile edit page based on user role/type.
      */
-    public function index()
+    public function index(PractitionerApplicationService $practitioners)
     {
         $user = Auth::user();
         $isAdmin = ($user->role && strtolower($user->role->name) === 'admin');
@@ -41,7 +44,46 @@ class ProfileController extends Controller
         $readOnly = ! $isAdmin;
         $canChangePassword = true;
 
-        return view('layouts.profile', compact('user', 'profile', 'layout', 'readOnly', 'canChangePassword'));
+        $accountLabel = $this->accountLabel($user);
+
+        // An OSH Practitioner / Consultant's latest application form: the
+        // AF-PCR-A2 once they have renewed, the AF-PCN-A1 before.
+        $applicationForm = $isAdmin ? null : $practitioners->latestApplicationOf($user);
+
+        return view('layouts.profile', compact('user', 'profile', 'layout', 'readOnly', 'canChangePassword', 'accountLabel', 'applicationForm'));
+    }
+
+    /** The signed-in practitioner's latest application form (PDF), as the profile lists it. */
+    public function applicationForm(PractitionerApplicationService $practitioners)
+    {
+        $application = $practitioners->latestApplicationOf(Auth::user());
+        $path        = $application ? $practitioners->applicationFormPath($application) : null;
+        abort_unless($path, 404);
+
+        return response()->file(Storage::disk('local')->path($path), [
+            'Content-Type'        => 'application/pdf',
+            'Content-Disposition' => 'inline; filename="' . PractitionerApplicationService::formFileName($application) . '"',
+            'Cache-Control'       => 'no-cache, no-store, must-revalidate',
+        ]);
+    }
+
+    /**
+     * The badge under the name: Admin; an applicant's accreditation type when
+     * it is the Accreditation division's (OSH Practitioner / OSH Consultant);
+     * otherwise the FATPro's profile type (Organization / Individual).
+     */
+    private function accountLabel(User $user): string
+    {
+        if ($user->role && strtolower($user->role->name) === 'admin') {
+            return 'Admin';
+        }
+
+        $type = $user->accreditations()->latest('id')->value('accreditation_type_id')
+            ?? $user->applications()->latest('id')->value('accreditation_type_id');
+
+        return AdminAccess::isAccreditationDivisionType($type)
+            ? AdminAccess::divisionTypeLabel($type)
+            : ($user->profile_type ?: 'Applicant');
     }
 
     /**
@@ -84,7 +126,10 @@ class ProfileController extends Controller
         $readOnly = true;
         $canChangePassword = false; // someone else's profile
 
-        return view('layouts.profile', compact('user', 'profile', 'layout', 'readOnly', 'canChangePassword'));
+        $accountLabel    = $this->accountLabel($user);
+        $applicationForm = null; // the applicant's own download only
+
+        return view('layouts.profile', compact('user', 'profile', 'layout', 'readOnly', 'canChangePassword', 'accountLabel', 'applicationForm'));
     }
 
     /**

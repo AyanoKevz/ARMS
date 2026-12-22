@@ -18,14 +18,18 @@ class ApplicationSubmittedEmail extends Mailable implements ShouldQueue
     public string $currentStatus;
     public string $applicantEmail;
 
+    /** Where the applicant follows it, when not the public tracking page (a portal renewal). */
+    public ?string $trackUrl;
+
     /**
      * Create a new message instance.
      */
-    public function __construct(string $trackingNumber, string $currentStatus, string $applicantEmail)
+    public function __construct(string $trackingNumber, string $currentStatus, string $applicantEmail, ?string $trackUrl = null)
     {
         $this->trackingNumber = $trackingNumber;
         $this->currentStatus = $currentStatus;
         $this->applicantEmail = $applicantEmail;
+        $this->trackUrl = $trackUrl;
     }
 
     /**

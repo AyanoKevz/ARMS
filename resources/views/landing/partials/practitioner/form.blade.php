@@ -89,9 +89,10 @@
             ['name' => 'tin_no',              'label' => 'TIN No.',             'type' => 'text', 'col' => 'col-md-4', 'placeholder' => '(optional)', 'renewalLocked' => true],
             ['name' => 'prc_license_no',      'label' => 'PRC License No.',     'type' => 'text', 'col' => 'col-md-4', 'hint' => '(if any)', 'placeholder' => '(optional)', 'renewalLocked' => true],
             ['name' => 'sss_gsis_no',         'label' => 'SSS / GSIS No.',      'type' => 'text', 'col' => 'col-md-4', 'placeholder' => '(optional)', 'renewalLocked' => true],
-            ['name' => 'contact_number',      'label' => 'Contact Number',      'type' => 'tel',  'col' => 'col-md-4', 'placeholder' => '09XXXXXXXXX'],
-            ['name' => 'home_telephone_no',   'label' => 'Home Telephone No.',  'type' => 'tel',  'col' => 'col-md-4', 'placeholder' => 'e.g. 8123-4567'],
-            ['name' => 'company_telephone_no','label' => 'Company Tel. No.',    'type' => 'tel',  'col' => 'col-md-4', 'placeholder' => 'e.g. 8123-4567'],
+            // FATPro registration's formats: a PH mobile number, and 10-digit landlines.
+            ['name' => 'contact_number',      'label' => 'Contact Number',      'type' => 'tel',  'col' => 'col-md-4', 'placeholder' => '09171234567', 'phContact' => 'mobile'],
+            ['name' => 'home_telephone_no',   'label' => 'Home Telephone No.',  'type' => 'tel',  'col' => 'col-md-4', 'placeholder' => 'e.g. 0281234567', 'phContact' => 'landline'],
+            ['name' => 'company_telephone_no','label' => 'Company Tel. No.',    'type' => 'tel',  'col' => 'col-md-4', 'placeholder' => 'e.g. 0281234567', 'phContact' => 'landline'],
         ] as $f)
             @include('landing.partials.practitioner.field', ['f' => $f, 'group' => 'practitioner[profile]', 'idPrefix' => 'prac_profile'])
         @endforeach
@@ -112,8 +113,9 @@
             ])
         </div>
 
-        {{-- The renewal asks for the photo as item 1 of its checklist instead. --}}
-        @unless($renewal)
+        {{-- The renewal asks for the photo as item 1 of its checklist instead
+             (but a corrected renewal form, like any correction, offers it here). --}}
+        @unless($renewal && ! $correcting)
         @include('landing.partials.practitioner.field', [
             'f' => ['name' => 'photo', 'label' => '1" x 1" ID Photo', 'type' => 'file', 'col' => 'col-md-6', 'required' => ! $correcting,
                     // Red background for a Practitioner, blue for a Consultant.
@@ -368,7 +370,7 @@
             ['name' => 'full_name',       'label' => 'Full Name',           'type' => 'text', 'col' => 'col-md-6', 'required' => true],
             ['name' => 'designation',     'label' => 'Designation / Position', 'type' => 'text', 'col' => 'col-md-6', 'required' => true],
             ['name' => 'company_address', 'label' => 'Company / Address',   'type' => 'text', 'col' => 'col-md-8', 'required' => true],
-            ['name' => 'contact_number',  'label' => 'Contact Number',      'type' => 'tel',  'col' => 'col-md-4', 'required' => true, 'placeholder' => '09XXXXXXXXX'],
+            ['name' => 'contact_number',  'label' => 'Contact Number',      'type' => 'tel',  'col' => 'col-md-4', 'required' => true, 'placeholder' => '09171234567', 'phContact' => 'mobile'],
         ],
     ])
     </fieldset>
@@ -440,8 +442,8 @@
     </div>
     </fieldset>
 
-    {{-- ── Step 14: Documentary requirements ────────────────────────────── --}}
-    @if($renewal)
+    {{-- ── Step 14: Documentary requirements (not when a renewal form is corrected) ── --}}
+    @if($renewal && ! $correcting)
         <p class="form-section-title mt-4">Step {{ $step(14) }} &mdash; Submission of Documentary Requirements</p>
         @include('landing.partials.practitioner.renewal_documents')
     @endif

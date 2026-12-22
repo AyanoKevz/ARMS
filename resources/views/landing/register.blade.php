@@ -57,6 +57,7 @@
                         {{-- Registration Form --}}
                         <form id="registerForm" action="{{ route('register.store') }}" method="POST" enctype="multipart/form-data" novalidate>
                             @csrf
+                            @include('partials.honeypot')
 
                             {{-- STEP 1  &mdash;  Accreditation Type --}}
                             <div id="allFormSteps">
@@ -880,7 +881,14 @@
                                     </label>
                                     <div class="invalid-feedback ms-4 mt-2">You must agree to the Data Privacy Act before submitting.</div>
                                 </div>
+
+                                {{-- Just above Submit; landing.js resets it after a failed submission. --}}
+                                @include('partials.turnstile')
                             </div>
+
+                            {{-- Review Details with required fields still empty or wrong:
+                                 each listed here, a link to the field (missing-fields.js). --}}
+                            <div id="missingFieldsNotice" class="mf-box" role="alert" aria-live="polite" hidden></div>
 
                             {{-- Submit / Review Buttons --}}
                             <div class="d-grid mt-4 gap-2 d-md-flex justify-content-md-end">
@@ -1084,6 +1092,7 @@
 @push('styles')
     {{-- The AF-PCN-A1 form shown by "Review Details" for OSH Practitioner. --}}
     <link rel="stylesheet" href="{{ \App\Support\AssetVersion::url('css/af-pcn-a1.css') }}">
+    <link rel="stylesheet" href="{{ \App\Support\AssetVersion::url('css/missing-fields.css') }}">
 @endpush
 
 @push('scripts')
@@ -1091,6 +1100,8 @@
          fields and the AF-PCN-A1 review. Loads ahead of landing.js (the layout
          stacks scripts above it), which calls into it from "Review Details". --}}
     <script src="{{ \App\Support\AssetVersion::url('js/practitioner-form.js') }}" defer></script>
+    {{-- What is still left to fill in, listed beside Review Details. --}}
+    <script src="{{ \App\Support\AssetVersion::url('js/missing-fields.js') }}" defer></script>
 @endpush
 
 {{-- Step 3's Region / City dropdowns (OSH Practitioner / Consultant). --}}

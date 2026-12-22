@@ -69,19 +69,7 @@ class RenewalController extends Controller
         // An application is only "finished" when it is Approved (accredited) or deleted (not passed).
         // Every other active status must block a new submission.
         $pendingRenewal = Application::where('user_id', $user->id)
-            ->whereIn('application_type', ['renewal', 'reinstatement'])
-            ->whereHas('latestStatus', function ($q) {
-                $q->whereHas('status', function ($q2) {
-                    $q2->whereIn('name', [
-                        'Submitted',
-                        'Under Evaluation',
-                        'For Update',
-                        'Scheduled for Interview',
-                        'Awaiting Payment',
-                        'Payment Verification',
-                    ]);
-                });
-            })
+            ->ongoingRenewal()
             ->with([
                 'documents.documentField.documentType',
                 'documents.userDocument',
@@ -120,9 +108,14 @@ class RenewalController extends Controller
             $instructors = $user->instructors()->with('credentials')->get();
         }
 
+        // The "Current Accreditation" card's first-accredited and last-renewal
+        // dates, as on the OSH Practitioner / Consultant renewal page.
+        $dates = $accreditation ? \App\Support\PractitionerForm::accreditationDates($accreditation) : null;
+
         return view('applicant.renewal', compact(
             'user',
             'accreditation',
+            'dates',
             'pendingRenewal',
             'pendingInstructorUpdate',
             'existingDocs',
@@ -168,21 +161,7 @@ class RenewalController extends Controller
         $user->load(['organizationProfile.authorizedRepresentatives', 'instructors.credentials']);
 
         // ── Server-side guard: block duplicate renewal submission ──
-        $alreadyActive = Application::where('user_id', $user->id)
-            ->whereIn('application_type', ['renewal', 'reinstatement'])
-            ->whereHas('latestStatus', function ($q) {
-                $q->whereHas('status', function ($q2) {
-                    $q2->whereIn('name', [
-                        'Submitted',
-                        'Under Evaluation',
-                        'For Update',
-                        'Scheduled for Interview',
-                        'Awaiting Payment',
-                        'Payment Verification',
-                    ]);
-                });
-            })
-            ->exists();
+        $alreadyActive = Application::where('user_id', $user->id)->ongoingRenewal()->exists();
 
         if ($alreadyActive) {
             return redirect()->route('applicant.renewal.index')
@@ -260,7 +239,10 @@ class RenewalController extends Controller
         }
 
         // ── Build document field validation rules ──────────────────
-        $documentFields = DocumentField::all()->keyBy('code');
+        // Only this accreditation type's checklist. Every field in the system
+        // also holds the OSH Practitioner and Consultant requirements, which a
+        // FATPro renewal must neither ask for nor accept.
+        $documentFields = DocumentField::forAccreditationType((int) $accreditation->accreditation_type_id, 'renewal');
         $documentRules = [];
         foreach ($documentFields as $code => $field) {
             $key = "documents.{$code}";
@@ -415,9 +397,8 @@ class RenewalController extends Controller
                 ]);
 
                 // ── 4. Persist documents (overwrite old files) ────
-                $allFields = DocumentField::all()->keyBy('code');
-
-                foreach ($allFields as $code => $field) {
+                // The same type-scoped checklist the request was validated against.
+                foreach ($documentFields as $code => $field) {
                     $filePath  = null;
                     $textValue = null;
                     $isRequired = in_array($code, self::REQUIRED_DOCUMENT_FIELDS);
@@ -834,7 +815,7 @@ class RenewalController extends Controller
                         ->first();
 
                     $userDoc = $legal03Doc?->userDocument
-                        ?? UserDocument::where('user_id', $userId)
+                        ?? UserDocument::where('user_id', $user->id)
                             ->where('document_field_id', $legal03Field->id)
                             ->first();
 
@@ -848,7 +829,7 @@ class RenewalController extends Controller
                         $userDoc->update(['file_path' => $finalPath]);
                     } else {
                         $userDoc = UserDocument::create([
-                            'user_id'           => $userId,
+                            'user_id'           => $user->id,
                             'document_field_id' => $legal03Field->id,
                             'file_path'         => $finalPath,
                         ]);

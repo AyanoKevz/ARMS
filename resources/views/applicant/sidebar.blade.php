@@ -1,22 +1,8 @@
 <!-- Applicant Sidebar -->
 @php
-    $hasOngoingRenewal = \App\Models\Application::where('user_id', auth()->id())
-        ->whereIn('application_type', ['renewal', 'reinstatement'])
-        ->whereHas('latestStatus', function ($q) {
-            $q->whereHas('status', function ($q2) {
-                $q2->whereIn('name', [
-                    'Submitted',
-                    'Under Evaluation',
-                    'For Update',
-                    'Scheduled for Interview',
-                    'Awaiting Payment',
-                    'Payment Verification',
-                ]);
-            });
-        })
-        ->exists();
-
-    $latestAccreditation = \App\Models\Accreditation::where('user_id', auth()->id())->latest()->first();
+    // Asked by the page's controller too: answered once per request.
+    $hasOngoingRenewal   = \App\Support\ApplicantState::hasOngoingRenewal((int) auth()->id());
+    $latestAccreditation = \App\Support\ApplicantState::latestAccreditation((int) auth()->id());
     $isRevoked = $latestAccreditation && $latestAccreditation->status === 'revoked';
 
     // Active state flags

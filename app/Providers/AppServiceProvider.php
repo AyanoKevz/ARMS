@@ -2,13 +2,20 @@
 
 namespace App\Providers;
 
+use App\Mail\EmailLogMailManager;
 use App\Models\User;
 use App\Services\AuditTrail;
+use App\Services\EmailLogger;
 use App\Support\UploadLimits;
 use Illuminate\Auth\Events\Login;
 use Illuminate\Auth\Events\Logout;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Log\Context\Repository as ContextRepository;
 use Illuminate\Mail\Events\MessageSending;
+use Illuminate\Queue\Events\JobExceptionOccurred;
+use Illuminate\Queue\Events\JobProcessed;
+use Illuminate\Queue\Events\JobProcessing;
+use Illuminate\Support\Facades\Context;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Mail;
@@ -24,7 +31,12 @@ class AppServiceProvider extends ServiceProvider
      */
     public function register(): void
     {
-        //
+        // ── Email log ───────────────────────────────────────────────────────
+        // Every mailer sends through a LoggedTransport, so each e-mail is
+        // logged with the mail server's answer (see EmailLogger). Extended,
+        // not rebound: mail's provider is deferred and would rebind its own.
+        $this->app->singleton(EmailLogger::class);
+        $this->app->extend('mail.manager', fn ($manager, $app) => new EmailLogMailManager($app));
     }
 
     /**
@@ -79,6 +91,23 @@ class AppServiceProvider extends ServiceProvider
             }
         });
 
+        // ── Email log ───────────────────────────────────────────────────────
+        // What each e-mail is about and who sent it, just before it goes out;
+        // who is signed in, carried into the jobs queued e-mails are sent by;
+        // and a queued e-mail that failed before reaching the mail server.
+        Event::listen(MessageSending::class, function (MessageSending $event) {
+            app(EmailLogger::class)->remember($event->message, $event->data);
+        });
+
+        Context::dehydrating(fn (ContextRepository $context) => EmailLogger::rememberActor($context));
+
+        Event::listen(JobProcessing::class, fn (JobProcessing $event) => app(EmailLogger::class)->jobStarted($event->job->attempts()));
+        Event::listen(JobProcessed::class, fn () => app(EmailLogger::class)->jobEnded());
+
+        Event::listen(JobExceptionOccurred::class, function (JobExceptionOccurred $event) {
+            app(EmailLogger::class)->jobFailed($event->job, $event->exception);
+        });
+
         // ── Admin audit trail: sign-ins and sign-outs ───────────────────────
         // Everything else an admin does is recorded by RecordAdminActivity;
         // these two happen inside the auth guard, where events are the clean
@@ -121,10 +150,17 @@ class AppServiceProvider extends ServiceProvider
         if (! $this->app->isProduction()) {
             Model::preventLazyLoading();
             Model::handleLazyLoadingViolationUsing(function ($model, $relation) {
+                // Name the first project file (not vendor) that asked, so the
+                // warning says where to add the eager load.
+                $vendor = DIRECTORY_SEPARATOR . 'vendor' . DIRECTORY_SEPARATOR;
+                $from = collect(debug_backtrace(DEBUG_BACKTRACE_IGNORE_ARGS, 60))
+                    ->first(fn ($frame) => isset($frame['file']) && ! str_contains($frame['file'], $vendor));
+
                 logger()->warning(sprintf(
-                    'Lazy loading violation: Attempted to lazy load [%s] on model [%s].',
+                    'Lazy loading violation: Attempted to lazy load [%s] on model [%s].%s',
                     $relation,
-                    get_class($model)
+                    get_class($model),
+                    $from ? " At {$from['file']}:{$from['line']}" : ''
                 ));
             });
         }

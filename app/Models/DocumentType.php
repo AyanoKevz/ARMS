@@ -13,7 +13,17 @@ class DocumentType extends Model
         'name',
         'code',
         'accreditation_type_id',
+        'application_type',
     ];
+
+    /**
+     * Whether this group is asked on an application of $applicationType
+     * ('new' / 'renewal'): a group without one is asked on both.
+     */
+    public function appliesTo(string $applicationType): bool
+    {
+        return $this->application_type === null || $this->application_type === $applicationType;
+    }
 
     /**
      * Get the document fields that belong to this section.

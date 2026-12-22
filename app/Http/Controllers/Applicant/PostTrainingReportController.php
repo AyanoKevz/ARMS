@@ -5,15 +5,15 @@ namespace App\Http\Controllers\Applicant;
 use App\Http\Controllers\Controller;
 use App\Mail\AdminPostTrainingSubmittedEmail;
 use App\Models\Accreditation;
-use App\Models\Application;
 use App\Models\Instructor;
 use App\Models\NtcReport;
 use App\Models\PostTrainingDraft;
 use App\Models\PostTrainingReport;
 use App\Models\PtrDocument;
-use App\Models\PtrDocumentType;
 use App\Models\PtrParticipant;
 use App\Models\User;
+use App\Services\CacheService;
+use App\Support\ApplicantState;
 use App\Support\ApplicantStoragePath;
 use App\Support\PhLocations;
 use Carbon\Carbon;
@@ -57,26 +57,12 @@ class PostTrainingReportController extends Controller
      */
     private function accessDenialReason(User $user, string $action = 'access or submit'): ?string
     {
-        $latestAccreditation = Accreditation::where('user_id', $user->id)->latest()->first();
+        $latestAccreditation = ApplicantState::latestAccreditation($user->id);
         if ($latestAccreditation && $latestAccreditation->status === 'revoked') {
             return "Your accreditation has been revoked. You cannot {$action} a Post Training Report.";
         }
 
-        $hasOngoingRenewal = Application::where('user_id', $user->id)
-            ->whereIn('application_type', ['renewal', 'reinstatement'])
-            ->whereHas('latestStatus', function ($q) {
-                $q->whereHas('status', function ($q2) {
-                    $q2->whereIn('name', [
-                        'Submitted',
-                        'Under Evaluation',
-                        'For Update',
-                        'Scheduled for Interview',
-                        'Awaiting Payment',
-                        'Payment Verification',
-                    ]);
-                });
-            })
-            ->exists();
+        $hasOngoingRenewal = ApplicantState::hasOngoingRenewal($user->id);
 
         if ($hasOngoingRenewal) {
             return "You cannot {$action} a Post Training Report while you have an ongoing renewal or reinstatement application.";
@@ -113,7 +99,7 @@ class PostTrainingReportController extends Controller
             return back()->withErrors(['error' => 'A Post Training Report has already been submitted for this training.']);
         }
 
-        $documentTypes = PtrDocumentType::orderBy('sort_order')->get();
+        $documentTypes = CacheService::ptrDocumentTypes();
         [$rules, $messages] = $this->uploadRules($documentTypes);
 
         // What a draft staged earlier, keyed by document type.
@@ -429,7 +415,7 @@ class PostTrainingReportController extends Controller
     {
         $user = Auth::user();
 
-        $latestAccreditation = Accreditation::where('user_id', $user->id)->latest()->first();
+        $latestAccreditation = ApplicantState::latestAccreditation($user->id);
         if ($latestAccreditation && $latestAccreditation->status === 'revoked') {
             abort(403, 'Your accreditation has been revoked.');
         }
@@ -456,7 +442,7 @@ class PostTrainingReportController extends Controller
     {
         $user = Auth::user();
 
-        $latestAccreditation = Accreditation::where('user_id', $user->id)->latest()->first();
+        $latestAccreditation = ApplicantState::latestAccreditation($user->id);
         if ($latestAccreditation && $latestAccreditation->status === 'revoked') {
             abort(403, 'Your accreditation has been revoked.');
         }
@@ -473,103 +459,6 @@ class PostTrainingReportController extends Controller
             $participant->id_picture_path,
             $participant->id_picture_filename ?: 'id-picture.jpg'
         );
-    }
-    /**
-     * Re-upload the documents an evaluator declined.
-     */
-    public function reuploadBatch(Request $request, PostTrainingReport $postTrainingReport)
-    {
-        $user = Auth::user();
-
-        if ($reason = $this->accessDenialReason($user, 'submit')) {
-            return redirect()->route('applicant.dashboard')->with('error', $reason);
-        }
-
-        if ($postTrainingReport->accreditation->user_id !== $user->id) {
-            abort(403);
-        }
-
-        if ($postTrainingReport->isAccepted()) {
-            return back()->withErrors(['error' => 'This Post Training Report has already been accepted.']);
-        }
-
-        if ($postTrainingReport->isVoided()) {
-            return back()->withErrors(['error' => self::VOIDED_MESSAGE]);
-        }
-
-        $request->validate([
-            'files'   => ['required', 'array'],
-            'files.*' => ['required', 'file', 'max:' . self::MAX_FILE_KB],
-        ], [
-            'files.required'   => 'Please select at least one file to upload.',
-            'files.*.required' => 'Please select a file to upload.',
-            'files.*.max'      => 'Each file must not exceed 25 MB.',
-        ]);
-
-        try {
-            $accreditation = $postTrainingReport->accreditation()->with('accreditationType')->first();
-            $basePath = ApplicantStoragePath::postTrainingReports(
-                $accreditation->accreditationType->name ?? null,
-                $user->id
-            );
-
-            $reuploadedDocsInfo = [];
-
-            foreach ($request->file('files') as $docId => $file) {
-                $document = PtrDocument::where('post_training_report_id', $postTrainingReport->id)
-                    ->with('documentType')
-                    ->find($docId);
-
-                if (!$document || !in_array($document->status, ['rejected', 'returned'])) {
-                    continue;
-                }
-
-                // Each declined document still only accepts its own format.
-                $allowed = $document->documentType?->acceptedExtensions() ?? ['pdf'];
-                $ext = strtolower($file->getClientOriginalExtension());
-                if (!in_array($ext, $allowed, true)) {
-                    return back()->withErrors([
-                        'error' => ($document->documentType->name ?? 'A document')
-                            . ' must be uploaded as ' . strtoupper(implode(' or ', $allowed)) . '.',
-                    ]);
-                }
-
-                // Delete old file — no stacking
-                if ($document->file_path && Storage::disk('local')->exists($document->file_path)) {
-                    Storage::disk('local')->delete($document->file_path);
-                }
-
-                $path = $this->storeUpload($file, $basePath, $document->documentType->code ?? 'doc', $docId);
-
-                $document->update([
-                    'file_path'         => $path,
-                    'original_filename' => $file->getClientOriginalName(),
-                    'mime_type'         => $file->getMimeType(),
-                    'file_size'         => $file->getSize(),
-                    'uploaded_at'       => Carbon::now(),
-                    'status'            => 'returned', // awaiting re-evaluation
-                    'remarks'           => null,
-                    'evaluated_by'      => null,
-                    'evaluated_at'      => null,
-                ]);
-
-                $reuploadedDocsInfo[] = [
-                    'type'     => $document->documentType->name ?? 'Document',
-                    'filename' => $file->getClientOriginalName(),
-                ];
-            }
-
-            if (!empty($reuploadedDocsInfo)) {
-                $postTrainingReport->update(['status' => 'submitted', 'correction_due_date' => null]);
-                $this->notifyEvaluators($postTrainingReport, $user, $reuploadedDocsInfo);
-            }
-
-            return redirect()->route('applicant.ntc.index')
-                ->with('success', 'Your documents have been re-uploaded successfully. Admin has been notified for re-evaluation.');
-        } catch (\Exception $e) {
-            Log::error('Post Training Report re-upload failed: ' . $e->getMessage());
-            return back()->withErrors(['error' => 'An error occurred while uploading your documents. Please try again.']);
-        }
     }
 
     // ── Internals ─────────────────────────────────────────────────────────────
@@ -954,7 +843,7 @@ class PostTrainingReportController extends Controller
      * Amend the instructor roster on a report the evaluator sent back.
      *
      * The roster is corrected by re-choosing, not by re-uploading, so it has
-     * its own endpoint rather than riding along with reuploadBatch(). Putting
+     * its own endpoint rather than riding along with a file re-upload. Putting
      * the section back to 'returned' is what tells the evaluator there is
      * something new to look at.
      */

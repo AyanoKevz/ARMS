@@ -104,6 +104,30 @@ class PractitionerController extends Controller
         return $this->listView('under_review', 'consultant', self::REVIEW_STATUSES, 'updated_at');
     }
 
+    /** Renewals (DOLE-BWC AF-PCR-A2) waiting for their evaluation to start — the same process. */
+    public function renewalPending()
+    {
+        return $this->listView('pending', 'practitioner', self::PENDING_STATUSES, 'created_at', 'renewal');
+    }
+
+    /** Renewals being evaluated or waiting on the applicant. */
+    public function renewalUnderReview()
+    {
+        return $this->listView('under_review', 'practitioner', self::REVIEW_STATUSES, 'updated_at', 'renewal');
+    }
+
+    /** OSH Consultant renewals' Pending list. */
+    public function consultantRenewalPending()
+    {
+        return $this->listView('pending', 'consultant', self::PENDING_STATUSES, 'created_at', 'renewal');
+    }
+
+    /** OSH Consultant renewals' Under Review list. */
+    public function consultantRenewalUnderReview()
+    {
+        return $this->listView('under_review', 'consultant', self::REVIEW_STATUSES, 'updated_at', 'renewal');
+    }
+
     public function show(Application $application)
     {
         $this->ensurePractitioner($application);
@@ -176,6 +200,8 @@ class PractitionerController extends Controller
                 ? Carbon::parse($interview->interview_date->format('Y-m-d') . ' ' . $interview->interview_time)
                 : null,
             'maxInterviewSeconds' => $this->pct->maxInterviewSeconds($application),
+            // A renewal: the accreditation it renews, and whether it skips the interview.
+            'renewedAccreditation' => $application->isRenewal() ? $application->renewedAccreditation() : null,
             'archiveReason'      => $this->archives->reasonLabel($application->archive_reason),
             'payment'            => $application->payment,
             // "Update Schedule": the other open slots, while the interview waits.
@@ -393,7 +419,9 @@ class PractitionerController extends Controller
             }
         } else {
             if (! in_array($application->latestStatus?->status?->name, ['For Recommendation', 'Awaiting Payment', 'Payment Verification'], true)) {
-                return back()->with('error', 'The recommendation form is generated once the applicant has passed the interview.');
+                return back()->with('error', $application->skipsInterview()
+                    ? 'The recommendation form is generated once every document is approved.'
+                    : 'The recommendation form is generated once the applicant has passed the interview.');
             }
 
             $data = $request->validate([
@@ -871,7 +899,14 @@ class PractitionerController extends Controller
     private function issueAccreditation(Application $application): Accreditation
     {
         $accreditation = DB::transaction(function () use ($application) {
-            $number = $this->nextAccreditationNumber((int) $application->accreditation_type_id);
+            // A renewal keeps its sequence number with today's date, as FATPro's
+            // does, and supersedes the accreditation it renews.
+            $renewed = $application->isRenewal() ? $application->renewedAccreditation() : null;
+            $number  = $renewed
+                ? $this->renewedAccreditationNumber($renewed)
+                : $this->nextAccreditationNumber((int) $application->accreditation_type_id);
+
+            $renewed?->update(['status' => 'expired']);
 
             $accreditation = Accreditation::create([
                 'user_id'               => $application->user_id,
@@ -941,6 +976,33 @@ class PractitionerController extends Controller
     }
 
     /**
+     * A renewal's number: the renewed accreditation's, its date segment moved
+     * to today — 1033-240105-1951 renewed becomes 1033-YYMMDD-1951. The
+     * sequence (the last segment) is assigned once, at the first
+     * accreditation, as with FATPro. Renewing twice on one day would repeat
+     * the number, so a running suffix is added only then.
+     */
+    private function renewedAccreditationNumber(Accreditation $renewed): string
+    {
+        $settings = config("accreditation.accreditation_numbers.{$renewed->accreditation_type_id}", []);
+        $sequence = last(explode('-', (string) $renewed->accreditation_number));
+
+        $number = implode('-', array_filter([
+            $settings['prefix'] ?? '235',
+            now()->format($settings['date_format'] ?? 'ymd'),
+            $settings['infix'] ?? null,
+            $sequence,
+        ]));
+
+        $candidate = $number;
+        for ($n = 2; Accreditation::where('accreditation_number', $candidate)->exists(); $n++) {
+            $candidate = "{$number}-{$n}";
+        }
+
+        return $candidate;
+    }
+
+    /**
      * Stream the AF-PCN-A1 form: the PRAC_00 document when there is one (it
      * may be the applicant's re-upload), else the generated copy, generating
      * it first if submission-time generation never happened.
@@ -949,23 +1011,12 @@ class PractitionerController extends Controller
     {
         $this->ensurePractitioner($application);
 
-        $path = $this->practitioners->applicationFormDocument($application)?->userDocument?->file_path;
-
-        if (! $path || ! Storage::disk('local')->exists($path)) {
-            $path = $application->practitionerProfile?->application_form_path;
-        }
-
-        if (! $path || ! Storage::disk('local')->exists($path)) {
-            if (! $application->practitionerProfile) {
-                abort(404, 'This application has no practitioner record.');
-            }
-
-            $path = $this->practitioners->generateApplicationForm($application);
-        }
+        $path = $this->practitioners->applicationFormPath($application);
+        abort_unless($path, 404, 'This application has no practitioner record.');
 
         return response()->file(Storage::disk('local')->path($path), [
             'Content-Type'        => 'application/pdf',
-            'Content-Disposition' => 'inline; filename="AF-PCN-A1_' . $application->tracking_number . '.pdf"',
+            'Content-Disposition' => 'inline; filename="' . PractitionerApplicationService::formFileName($application) . '"',
             'Cache-Control'       => 'no-cache, no-store, must-revalidate',
         ]);
     }
@@ -1179,6 +1230,12 @@ class PractitionerController extends Controller
             return $this->finalizeResponse($request, $application, false, 'Approve or reject every document before saving the evaluation.', status: 422);
         }
 
+        // A renewal with no change of employer or position: no interview —
+        // straight to the recommendation, as one that passed the interview.
+        if ($application->skipsInterview()) {
+            return $this->proceedWithoutInterview($request, $application);
+        }
+
         // All approved: for interview, as FATPro. The applicant books one of
         // the open interview slots from the tracking page.
         $forInterview = ApplicationStatus::findByName('Scheduled for Interview');
@@ -1212,11 +1269,48 @@ class PractitionerController extends Controller
         ]);
     }
 
+    /**
+     * Every document of a renewal with no change of employer or position is
+     * approved: For Recommendation, as after a passed interview. PCT Step 3
+     * completes and Step 6 (the recommendation) starts — Steps 4 – 5 are
+     * skipped. The applicant gets the passed-interview email in its renewal
+     * wording: no interview, for recommendation.
+     */
+    private function proceedWithoutInterview(Request $request, Application $application)
+    {
+        $forRecommendation = ApplicationStatus::findByName('For Recommendation')
+            ?? ApplicationStatus::firstOrCreate(['name' => 'For Recommendation']);
+
+        ApplicationStatusLog::create([
+            'application_id' => $application->id,
+            'status_id'      => $forRecommendation->id,
+            'updated_by'     => auth()->id(),
+            'remarks'        => 'All documents approved. Renewal — no change of employer or position, so no interview. For recommendation.',
+        ]);
+
+        try {
+            $this->pct->startPractitionerRecommendation($application);
+        } catch (\Throwable $e) {
+            Log::error('Practitioner PCT Step 6 start failed for application ' . $application->id . ': ' . $e->getMessage(), ['exception' => $e]);
+        }
+
+        CacheService::bustApplicationCaches();
+        CacheService::bustTrackingCache($application->tracking_number);
+
+        $this->mailQuietly($application->user?->email, new PractitionerInterviewPassedEmail($application), 'renewal documents approved');
+
+        return $this->finalizeResponse($request, $application, true, 'All documents approved. Renewals with no change of employer or position skip the interview — the application is now For Recommendation.', [
+            'action'     => 'proceed_to_recommendation',
+            'new_status' => 'For Recommendation',
+        ]);
+    }
+
     /* ── Helpers ───────────────────────────────────────────────────────── */
 
+    /** An OSH Practitioner / Consultant new application or renewal; 404 otherwise. */
     private function ensurePractitioner(?Application $application): void
     {
-        if (! $application || ! $application->isPractitioner() || $application->application_type !== 'new') {
+        if (! $application || ! $application->isPractitioner() || ! in_array($application->application_type, ['new', 'renewal'], true)) {
             abort(404);
         }
     }
@@ -1262,18 +1356,22 @@ class PractitionerController extends Controller
             ->values();
     }
 
-    /** A Pending / Under Review list of one type ("practitioner" / "consultant"). */
-    private function listView(string $view, string $type, array $statuses, string $orderBy)
+    /**
+     * A Pending / Under Review list of one type ("practitioner" /
+     * "consultant") and application type ("new" / "renewal").
+     */
+    private function listView(string $view, string $type, array $statuses, string $orderBy, string $applicationType = 'new')
     {
         $typeId = (int) config("accreditation.types.{$type}");
 
         return view("admin.accreditation.practitioner.{$view}", [
-            'applications' => $this->listing($typeId, $statuses, $orderBy),
+            'applications' => $this->listing($typeId, $statuses, $orderBy, $applicationType),
             'typeLabel'    => config("accreditation.accreditation_division_types.{$typeId}", 'OSH Practitioner'),
+            'isRenewal'    => $applicationType === 'renewal',
         ]);
     }
 
-    private function listing(int $typeId, array $statuses, string $orderBy): Collection
+    private function listing(int $typeId, array $statuses, string $orderBy, string $applicationType = 'new'): Collection
     {
         return Application::with([
             'user.individualProfile',
@@ -1281,7 +1379,7 @@ class PractitionerController extends Controller
             'assignedEvaluator.adminProfile',
         ])
             ->where('accreditation_type_id', $typeId)
-            ->where('application_type', 'new')
+            ->where('application_type', $applicationType)
             ->whereHas('latestStatus.status', fn ($q) => $q->whereIn('name', $statuses))
             ->orderByDesc($orderBy)
             ->get();

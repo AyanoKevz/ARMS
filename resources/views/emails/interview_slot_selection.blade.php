@@ -37,7 +37,7 @@
     </p>
 
     <div class="btn-wrap">
-        <a href="{{ url('/track-application?tracking_number=' . $application->tracking_number) }}" class="btn-primary">
+        <a href="{{ $application->applicantTrackingUrl() }}" class="btn-primary">
             Choose My Interview Schedule
         </a>
     </div>

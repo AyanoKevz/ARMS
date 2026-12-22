@@ -1,6 +1,6 @@
 @extends('layouts.admin')
 
-@section('title', $typeLabel . ' — New Applications (Under Review)')
+@section('title', $typeLabel . (($isRenewal ?? false) ? ' — Renewals (Under Review)' : ' — New Applications (Under Review)'))
 
 @push('styles')
 @include('admin.accreditation._datatable_styles')
@@ -9,7 +9,7 @@
 @section('content')
 <div class="page-title">
     <div class="title_left">
-        <h3>{{ $typeLabel }} — New Applications</h3>
+        <h3>{{ $typeLabel }} — {{ ($isRenewal ?? false) ? 'Renewals' : 'New Applications' }}</h3>
     </div>
 </div>
 <div class="clearfix"></div>

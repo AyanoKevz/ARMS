@@ -128,6 +128,29 @@ final class PractitionerForm
     }
 
     /**
+     * AF-PCR-A2 from a submitted renewal, for the attached PDF: its stored
+     * answers, its photo, and the box filled in from the accreditation it
+     * renews.
+     */
+    public static function renewalFromApplication(Application $application): array
+    {
+        ['core' => $core, 'data' => $data] = self::storedValues($application);
+        $prac     = $application->practitionerProfile;
+        $renewed  = $application->renewedAccreditation();
+
+        return self::buildRenewal($core, $data, [
+            'email'           => $application->user?->email,
+            'photo_src'       => self::photoDataUri($prac?->photo_path),
+            'signed_date'     => $application->submitted_at ?? $application->created_at,
+            'tracking_number' => $application->tracking_number,
+            'applying_as'     => self::applyingAs($application->accreditation_type_id),
+            'accreditation'   => $renewed
+                ? self::accreditationDetails($renewed)
+                : ['number' => self::NA, 'accredited' => self::NA, 'last_renewal' => self::NA, 'validity' => self::NA],
+        ]);
+    }
+
+    /**
      * The box beside "I would like to apply for renewal of my accreditation
      * as": the accreditation number, when it was first accredited, its last
      * renewal (none yet when it came from a new application) and its validity.
@@ -135,6 +158,27 @@ final class PractitionerForm
      * @return array{number: string, accredited: string, last_renewal: string, validity: string}
      */
     public static function accreditationDetails(Accreditation $accreditation): array
+    {
+        $dates = self::accreditationDates($accreditation);
+
+        return [
+            'number'       => self::na($accreditation->accreditation_number),
+            'accredited'   => self::na($dates['accredited']?->format('m/d/Y')),
+            'last_renewal' => self::na($dates['last_renewal']?->format('m/d/Y')),
+            'validity'     => self::na($accreditation->validity_date?->format('m/d/Y')),
+        ];
+    }
+
+    /**
+     * When the accreditation was first granted (the earliest of the user's
+     * accreditations of its type) and when it was last renewed: its own date
+     * when it came from a renewal or reinstatement, null when it came from a
+     * new application. Also what the renewal pages' "Current Accreditation"
+     * card shows.
+     *
+     * @return array{accredited: ?\Carbon\Carbon, last_renewal: ?\Carbon\Carbon}
+     */
+    public static function accreditationDates(Accreditation $accreditation): array
     {
         $accreditation->loadMissing('application');
 
@@ -147,10 +191,8 @@ final class PractitionerForm
         $renewed = in_array($accreditation->application?->application_type, ['renewal', 'reinstatement'], true);
 
         return [
-            'number'       => self::na($accreditation->accreditation_number),
-            'accredited'   => self::na($first->date_of_accreditation?->format('m/d/Y')),
-            'last_renewal' => $renewed ? self::na($accreditation->date_of_accreditation?->format('m/d/Y')) : self::NA,
-            'validity'     => self::na($accreditation->validity_date?->format('m/d/Y')),
+            'accredited'   => $first->date_of_accreditation,
+            'last_renewal' => $renewed ? $accreditation->date_of_accreditation : null,
         ];
     }
 
@@ -371,8 +413,10 @@ final class PractitionerForm
         };
 
         return [
-            'applying_as'   => $meta['applying_as'] ?? 'practitioner',
-            'accreditation' => $meta['accreditation'],
+            'applying_as'     => $meta['applying_as'] ?? 'practitioner',
+            'accreditation'   => $meta['accreditation'],
+            'tracking_number' => $meta['tracking_number'] ?? null,
+            'photo_src'       => $meta['photo_src'] ?? null,
 
             'name' => [
                 'last'   => self::na($core['last_name'] ?? null),

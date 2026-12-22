@@ -67,7 +67,7 @@
 
     <div class="btn-wrap">
         @if ($application->application_type === 'new')
-            <a href="{{ url('/track-application?tracking_number=' . $application->tracking_number) }}" class="btn-primary" style="background-color: #dc3545;">
+            <a href="{{ $application->applicantTrackingUrl() }}" class="btn-primary" style="background-color: #dc3545;">
                 Re-upload Payment Details
             </a>
         @else

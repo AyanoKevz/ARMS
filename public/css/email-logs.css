@@ -1,0 +1,72 @@
+/* ═══════════════════════════════════════════════════════════════════════════
+   EMAIL LOGS — both admin portals
+   (resources/views/admin/email_logs.blade.php; rows from
+   App\Support\EmailLogTable)
+   ═══════════════════════════════════════════════════════════════════════════ */
+
+.el-panel {
+    border-top: 3px solid #2A3F54;
+}
+
+.el-intro {
+    margin-bottom: .35rem;
+    font-size: .85rem;
+}
+
+.el-note {
+    margin-bottom: 1rem;
+    font-size: .8rem;
+}
+
+.el-table {
+    width: 100%;
+}
+
+.el-date-filter-title {
+    color: #2A3F54;
+    font-size: .8rem;
+    font-weight: 700;
+}
+
+/* ── Cells ──────────────────────────────────────────────────────────────── */
+.el-table .el-date {
+    white-space: nowrap;
+}
+
+.el-table .el-sub {
+    color: #888;
+    font-size: .75rem;
+    overflow-wrap: anywhere;
+}
+
+.el-table .el-record {
+    font-family: "DejaVu Sans Mono", "Courier New", monospace;
+    font-size: .8rem;
+    white-space: nowrap;
+}
+
+.el-table .el-status {
+    font-size: .75rem;
+}
+
+/* The mail server's reason, under "Failed". */
+.el-table .el-error {
+    max-width: 320px;
+    margin-top: 4px;
+    color: #b02a37;
+    font-size: .72rem;
+    line-height: 1.35;
+    overflow-wrap: anywhere;
+}
+
+/* The Message-ID, under the status: one line, in full on hover. */
+.el-table .el-msgid {
+    max-width: 220px;
+    margin-top: 4px;
+    overflow: hidden;
+    color: #888;
+    font-family: "DejaVu Sans Mono", "Courier New", monospace;
+    font-size: .68rem;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}

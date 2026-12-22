@@ -942,3 +942,24 @@ select option:disabled { color: #bbb; }
     padding: 0 !important;
 }
 
+
+/* Bot trap on public forms (Graduate Lookup request): off-screen rather than
+   display:none, which some bots skip, so people never see or fill it. */
+.hp-field {
+    position: absolute;
+    left: -10000px;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+}
+
+/* Cloudflare's "Verify you are human" check (partials/turnstile). */
+.turnstile-box {
+    margin-bottom: 1rem;
+}
+
+.turnstile-error {
+    margin-top: .35rem;
+    color: #dc3545;
+    font-size: .82rem;
+}

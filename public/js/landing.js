@@ -440,11 +440,26 @@
             const privacyCheck = document.getElementById('data_privacy_agreement');
             if (privacyCheck) privacyCheck.required = false;
 
+            const missingBox = document.getElementById('missingFieldsNotice');
+
             if (!registerForm.checkValidity()) {
                 registerForm.classList.add('was-validated');
                 if (privacyCheck) privacyCheck.required = true;
-                
-                // Focus first invalid element
+
+                // List every field still to fill in right here, each a link to
+                // it (missing-fields.js), rather than scrolling the applicant
+                // away to the first one and leaving them to find the rest. The
+                // privacy consent belongs to the review step, not this list.
+                const listed = window.ARMS && window.ARMS.showMissingFields
+                    ? window.ARMS.showMissingFields(registerForm, missingBox, { ignore: '#data_privacy_agreement' })
+                    : 0;
+
+                if (listed) {
+                    missingBox.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+                    return;
+                }
+
+                // Without the list: focus the first invalid element, as before.
                 const firstInvalid = registerForm.querySelector(':invalid');
                 if(firstInvalid) {
                     firstInvalid.scrollIntoView({ behavior: 'smooth', block: 'center' });
@@ -454,6 +469,7 @@
             }
 
             if (privacyCheck) privacyCheck.required = true;
+            if (window.ARMS && window.ARMS.hideMissingFields) window.ARMS.hideMissingFields(missingBox);
 
             // OSH Practitioner reviews the AF-PCN-A1 application form itself,
             // rendered by the server — practitioner-form.js owns that.
@@ -687,7 +703,9 @@
                 // Handle nested validation keys like instructors.0.first_name
                 let niceField = field;
                 const instMatch = field.match(/^instructors\.(\d+)\.(.+)$/);
-                if (instMatch) {
+                if (field === 'cf-turnstile-response') {
+                    niceField = 'Security check';
+                } else if (instMatch) {
                     const index = parseInt(instMatch[1]) + 1;
                     let subField = instMatch[2].replace(/\./g, ' ').replace(/_/g, ' ');
                     // Capitalize subfield words
@@ -713,6 +731,22 @@
 
     function clearAllFieldErrors() {
         registerForm.querySelectorAll('.is-invalid').forEach(el => el.classList.remove('is-invalid'));
+    }
+
+    /** The "Verify you are human" token, once Cloudflare's check has passed. */
+    function securityToken() {
+        const field = registerForm.querySelector('[name="cf-turnstile-response"]');
+        return field ? field.value : '';
+    }
+
+    /** Runs the check again, for a new token. One widget on this page. */
+    function resetSecurityCheck() {
+        if (!window.turnstile || !registerForm.querySelector('.cf-turnstile')) return;
+        try {
+            window.turnstile.reset();
+        } catch (e) {
+            console.warn('[ARMS] Could not reset the security check:', e);
+        }
     }
 
     /**
@@ -903,6 +937,13 @@
             return;
         }
 
+        // Cloudflare's "Verify you are human" check (partials/turnstile): its
+        // token arrives in the form a moment after the check passes.
+        if (registerForm.querySelector('.cf-turnstile') && !securityToken()) {
+            showTopAlert('Please wait for the "Verify you are human" check to finish, then submit again.', 'warning');
+            return;
+        }
+
         const alertEl = document.getElementById('dynamicAlert');
         if (alertEl) alertEl.classList.add('d-none');
         clearAllFieldErrors();
@@ -924,6 +965,8 @@
         let uploadProgress = (window.ARMS && window.ARMS.showUploadProgress)
             ? window.ARMS.showUploadProgress('Uploading your documents…')
             : null;
+
+        let submitted = false;
 
         try {
             const formData = new FormData(this);
@@ -951,6 +994,7 @@
 
             if (response.ok && data.status === 'pending') {
                 // ── SUCCESS: hide form, show email-sent panel ──────────────────────
+                submitted = true;
                 if (sentToEmail) sentToEmail.textContent = data.email;
                 this.classList.add('d-none');
                 if (emailPanel) emailPanel.classList.remove('d-none');
@@ -978,6 +1022,8 @@
             // for a few seconds rather than having it wiped by this cleanup.
             if (uploadProgress) uploadProgress.done();
             if (window.hidePreloader) window.hidePreloader();
+            // A token works once: any answer but success needs a fresh check.
+            if (!submitted) resetSecurityCheck();
             if (submitBtn) submitBtn.disabled = false;
             if (submitText) submitText.classList.remove('d-none');
             if (submitSpinner) submitSpinner.classList.add('d-none');

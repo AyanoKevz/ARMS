@@ -9,6 +9,9 @@
       2 – 5  always
       3      the last Certificate of Accreditation the Accreditation division
              uploaded is used when there is one ($certificateOnFile)
+      5      its full list, in the checklist's words, in a modal
+             (proof_of_osh_modal) opened from the note's "View list"; the
+             modal is on the renewal page, outside the panel
       6 – 7  only after a change of employer or position: shown, enabled and
              required on Yes by practitioner-renewal.js
 
@@ -67,6 +70,7 @@
                     @else
                         @include('landing.partials.practitioner.document_upload', [
                             'code' => $code, 'title' => $item($code) . '. ' . $title, 'note' => $note, 'required' => true,
+                            'details' => $code === 'PCR_05' ? 'proofOfOshModal' : null,
                         ])
                     @endif
                 @endforeach

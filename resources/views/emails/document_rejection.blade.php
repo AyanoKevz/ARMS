@@ -104,12 +104,12 @@
         <a href="{{ url('/applicant/instructors') }}" class="btn-primary">
             Log In &amp; Update Instructor Credentials
         </a>
-        @elseif(in_array($application->application_type, ['renewal', 'reinstatement']))
+        @elseif(in_array($application->application_type, ['renewal', 'reinstatement']) && ! $application->isHandledByAccreditationDivision())
         <a href="{{ url('/applicant/renewal/reupload?application_id=' . $application->id) }}" class="btn-primary">
             Log In &amp; Update My Documents
         </a>
         @else
-        <a href="{{ url('/track-application?tracking_number=' . $application->tracking_number) }}" class="btn-primary">
+        <a href="{{ $application->applicantTrackingUrl() }}" class="btn-primary">
             Update My Documents
         </a>
         @endif

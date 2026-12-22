@@ -2,8 +2,12 @@
 
 namespace App\Services;
 
+use App\Models\Accreditation;
+use App\Models\AccreditationType;
 use App\Models\Application;
 use App\Models\ApplicationDocument;
+use App\Models\ApplicationStatus;
+use App\Models\ApplicationStatusLog;
 use App\Models\DocumentField;
 use App\Models\IndividualProfile;
 use App\Models\IndividualWorkplaceProfile;
@@ -20,12 +24,15 @@ use App\Models\PractitionerTraining;
 use App\Models\PractitionerWorkExperience;
 use App\Models\User;
 use App\Models\UserDocument;
+use App\Support\AdminAccess;
+use App\Support\ApplicantStoragePath;
 use App\Support\PhLocations;
 use App\Support\PractitionerForm;
 use Barryvdh\DomPDF\Facade\Pdf;
 use Illuminate\Http\Request;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\Rule;
 
@@ -113,6 +120,8 @@ class PractitionerApplicationService
         'company_address'     => ['nullable', 'string', 'max:1000'],
         'awards_honors'       => ['nullable', 'string', 'max:1000'],
         'length_of_service'   => ['nullable', 'string', 'max:100'],
+        // A character reference's: a PH mobile number, as the profile's own.
+        'contact_number'      => ['nullable', 'string', 'max:13', 'regex:/^(09|\+639)\d{9}$/'],
     ];
 
     /*
@@ -149,9 +158,9 @@ class PractitionerApplicationService
         'PCR_03' => ['Certificate of Accreditation (last issued)',
             'Photocopy of your last Certificate of Accreditation.', 'always'],
         'PCR_04' => ['Certificates of Attendance / Participation',
-            'OSH-related trainings and seminars attended since your last accreditation.', 'always'],
+            'At least 16 hours a year, or 48 hours in 3 years, of OSH-related trainings/seminars since your last renewal, from DOLE, a DOLE-accredited OSH Training Organization or an authorized government institution. Include the course outline / training program.', 'always'],
         'PCR_05' => ['Proof of Accomplishment or Participation in OSH',
-            'e.g. reports on inspection, accident investigation, OSH programs and activities.', 'always'],
+            'Your OSH reports and DOLE reportorial requirements. Merge them into one PDF file, as only one file can be uploaded.', 'always'],
         'PCR_06' => ['Certificate of Employment',
             'Indicating your name, position and date of appointment at your present position, on the official letterhead of the company.', 'employer_changed'],
         'PCR_07' => ['Actual Duties and Responsibilities',
@@ -163,6 +172,22 @@ class PractitionerApplicationService
         'practitioner' => 'PRAC_00',
         'consultant'   => 'CONS_00',
     ];
+
+    /** The same for a renewal's generated AF-PCR-A2. */
+    public const RENEWAL_FORM_CODES = [
+        'practitioner' => 'PRAC_R00',
+        'consultant'   => 'CONS_R00',
+    ];
+
+    /**
+     * What the AF-PCR-A2 does not ask again — shown locked on the portal's
+     * renewal form, never sent, and carried over from the application being
+     * renewed: these profile and workplace fields, the date of birth, these
+     * sections and every declaration.
+     */
+    public const RENEWAL_LOCKED_PROFILE   = ['citizenship', 'religion', 'height_cm', 'weight_kg', 'blood_type', 'tin_no', 'prc_license_no', 'sss_gsis_no'];
+    public const RENEWAL_LOCKED_WORKPLACE = ['zip_code'];
+    public const RENEWAL_LOCKED_SECTIONS  = ['education', 'licenses', 'examinations', 'memberships', 'references'];
 
     /** "practitioner" / "consultant" for an accreditation type id, null for any other type. */
     public static function typeKey(?int $accreditationTypeId): ?string
@@ -178,16 +203,28 @@ class PractitionerApplicationService
         return self::typeKey($accreditationTypeId) !== null;
     }
 
-    /** The code the type's generated AF-PCN-A1 is filed under. */
-    public static function applicationFormCode(?int $accreditationTypeId): string
+    /** The code the type's generated AF-PCN-A1 (on a renewal, AF-PCR-A2) is filed under. */
+    public static function applicationFormCode(?int $accreditationTypeId, ?string $applicationType = 'new'): string
     {
-        return self::APPLICATION_FORM_CODES[self::typeKey($accreditationTypeId) ?? 'practitioner'];
+        $codes = $applicationType === 'renewal' ? self::RENEWAL_FORM_CODES : self::APPLICATION_FORM_CODES;
+
+        return $codes[self::typeKey($accreditationTypeId) ?? 'practitioner'];
     }
 
-    /** Whether a document code is a generated AF-PCN-A1, of either type. */
+    /** Whether a document code is a generated application form (AF-PCN-A1 / AF-PCR-A2), of either type. */
     public static function isApplicationFormCode(?string $code): bool
     {
-        return in_array($code, self::APPLICATION_FORM_CODES, true);
+        return in_array($code, self::APPLICATION_FORM_CODES, true)
+            || in_array($code, self::RENEWAL_FORM_CODES, true);
+    }
+
+    /**
+     * One renewal checklist item's document code for a type: the form's
+     * PCR_02 is PRAC_R02 for a Practitioner and CONS_R02 for a Consultant.
+     */
+    public static function renewalDocumentCode(string $typeKey, string $item): string
+    {
+        return ['practitioner' => 'PRAC', 'consultant' => 'CONS'][$typeKey] . '_R' . substr($item, -2);
     }
 
     /** @return list<string> the uploads the type must make */
@@ -218,9 +255,10 @@ class PractitionerApplicationService
             'practitioner.profile.tin_no'                  => ['nullable', 'string', 'max:255'],
             'practitioner.profile.prc_license_no'          => ['nullable', 'string', 'max:255'],
             'practitioner.profile.sss_gsis_no'             => ['nullable', 'string', 'max:255'],
-            'practitioner.profile.contact_number'          => ['nullable', 'string', 'max:30'],
-            'practitioner.profile.home_telephone_no'       => ['nullable', 'string', 'max:30'],
-            'practitioner.profile.company_telephone_no'    => ['nullable', 'string', 'max:30'],
+            // FATPro registration's formats: a PH mobile number, and 10-digit landlines.
+            'practitioner.profile.contact_number'          => ['nullable', 'string', 'max:13', 'regex:/^(09|\+639)\d{9}$/'],
+            'practitioner.profile.home_telephone_no'       => ['nullable', 'string', 'regex:/^\d{10}$/'],
+            'practitioner.profile.company_telephone_no'    => ['nullable', 'string', 'regex:/^\d{10}$/'],
             'practitioner.profile.type_of_industry'        => ['required', Rule::in($opt['industries'])],
             'practitioner.profile.type_of_industry_other'  => ['nullable', 'required_if:practitioner.profile.type_of_industry,Other', 'string', 'max:255'],
             'practitioner.profile.photo'                   => ['required', 'file', 'mimes:jpg,jpeg,png', 'max:15360'],
@@ -282,8 +320,13 @@ class PractitionerApplicationService
      *
      * @return array<string, mixed>
      */
-    public function correctionRules(Request $request): array
+    public function correctionRules(Request $request, ?Application $application = null): array
     {
+        // A renewal's form is corrected as it was filled in: the AF-PCR-A2's fields only.
+        if ($application?->isRenewal()) {
+            return $this->renewalRules($request, correcting: true);
+        }
+
         $rules = array_filter(
             $this->rules($request),
             fn ($key) => ! str_starts_with($key, 'documents.'),
@@ -305,6 +348,281 @@ class PractitionerApplicationService
             'person.city'        => ['required', 'string', 'max:255', PhLocations::cityRule($request->input('person.region'))],
             'person.address'     => ['required', 'string', 'max:500'],
         ];
+    }
+
+    /**
+     * Rules for the portal's renewal form (DOLE-BWC AF-PCR-A2): the new
+     * application's, less what the renewal form keeps locked
+     * (RENEWAL_LOCKED_*, the declarations, the date of birth), with the
+     * person fields under person[...], the photo (checklist item 1) and
+     * the renewal checklist under documents[PCR_xx] — items 6 – 7 only when
+     * renewal[employer_changed] is Yes, item 3 only when the last certificate
+     * is not on file.
+     *
+     * $correcting: the renewal form sent back from the portal after the
+     * Accreditation division rejected it — the photo is on file, the
+     * checklist and the employer answer are not asked again.
+     *
+     * @return array<string, mixed>
+     */
+    public function renewalRules(Request $request, bool $certificateOnFile = false, bool $correcting = false): array
+    {
+        $locked = array_merge(
+            array_map(fn ($f) => "practitioner.profile.{$f}", self::RENEWAL_LOCKED_PROFILE),
+            array_map(fn ($f) => "practitioner.workplace.{$f}", self::RENEWAL_LOCKED_WORKPLACE),
+        );
+
+        $rules = array_filter($this->rules($request), function ($key) use ($locked) {
+            if (str_starts_with($key, 'documents.') || str_starts_with($key, 'practitioner.declarations.') || in_array($key, $locked, true)) {
+                return false;
+            }
+
+            foreach (self::RENEWAL_LOCKED_SECTIONS as $section) {
+                if ($key === "practitioner.{$section}" || str_starts_with($key, "practitioner.{$section}.")) {
+                    return false;
+                }
+            }
+
+            return true;
+        }, ARRAY_FILTER_USE_KEY);
+
+        $rules['practitioner.profile.photo'] = [$correcting ? 'nullable' : 'required', 'file', 'mimes:jpg,jpeg,png', 'max:15360'];
+        $rules['practitioner.awards.*.description'] = ['nullable', 'string', 'max:1000'];
+
+        $rules += [
+            'person'             => ['required', 'array'],
+            'person.first_name'  => ['required', 'string', 'max:255'],
+            'person.middle_name' => ['nullable', 'string', 'max:255'],
+            'person.last_name'   => ['required', 'string', 'max:255'],
+            'person.suffix'      => ['nullable', 'string', 'max:20'],
+            'person.sex'         => ['required', Rule::in(['Male', 'Female'])],
+            'person.region'      => ['required', 'string', Rule::in(PhLocations::regionCodes())],
+            'person.city'        => ['required', 'string', 'max:255', PhLocations::cityRule($request->input('person.region'))],
+            'person.address'     => ['required', 'string', 'max:500'],
+        ];
+
+        if ($correcting) {
+            return $rules;
+        }
+
+        $rules['renewal']                  = ['required', 'array'];
+        $rules['renewal.employer_changed'] = ['required', 'boolean'];
+
+        $changed = in_array($request->input('renewal.employer_changed'), [true, 1, '1'], true);
+        foreach (self::RENEWAL_DOCUMENTS as $code => [, , $when]) {
+            $needed = match (true) {
+                $when === 'employer_changed' => $changed,
+                $code === 'PCR_03'           => ! $certificateOnFile,
+                default                      => true,
+            };
+
+            $rules["documents.{$code}"] = $needed
+                ? ['required', 'file', 'mimes:pdf', 'max:15360']
+                : ['prohibited'];
+        }
+
+        return $rules;
+    }
+
+    /** The renewal form's own field names, for its validation messages. */
+    public function renewalAttributes(): array
+    {
+        $attributes = $this->attributes() + ['renewal.employer_changed' => 'change of employer or position'];
+        foreach (self::RENEWAL_DOCUMENTS as $code => [$title]) {
+            $attributes["documents.{$code}"] = $title;
+        }
+        $attributes['practitioner.profile.photo'] = '1"x1" picture';
+
+        return $attributes;
+    }
+
+    /**
+     * The normalized answers of a renewal with what its form does not ask
+     * again (RENEWAL_LOCKED_*, the declarations, the date of birth) taken
+     * from $from — the application being renewed, or, when a rejected
+     * renewal form is corrected, the renewal itself.
+     *
+     * @param array $person the person[...] input
+     * @return array{core: array, data: array}
+     */
+    public function carryOver(array $person, array $input, Application $from): array
+    {
+        ['core' => $storedCore, 'data' => $stored] = PractitionerForm::storedValues($from);
+
+        $data = $this->normalize($input);
+
+        foreach (self::RENEWAL_LOCKED_PROFILE as $field) {
+            $data['profile'][$field] = $stored['profile'][$field] ?? null;
+        }
+        foreach (self::RENEWAL_LOCKED_WORKPLACE as $field) {
+            $data['workplace'][$field] = $stored['workplace'][$field] ?? null;
+        }
+        foreach (self::RENEWAL_LOCKED_SECTIONS as $section) {
+            $data['sections'][$section] = array_values($stored['sections'][$section] ?? []);
+        }
+        $data['declarations'] = array_intersect_key($stored['declarations'] ?? [], array_flip(self::declarationColumns()))
+            + array_fill_keys(self::declarationColumns(), null);
+
+        $core = [];
+        foreach (self::CORE_FIELDS as $field) {
+            $core[$field] = $this->clean($person[$field] ?? null);
+        }
+        $core['birthday'] = $storedCore['birthday'] ?? null;
+
+        return ['core' => $core, 'data' => $data];
+    }
+
+    /**
+     * File a renewal from the portal's AF-PCR-A2 form: a 'renewal'
+     * application of the accreditation's type with its own copy of every
+     * answer (what the form does not ask again carried over from the
+     * application that earned the accreditation), the photo, the renewal
+     * checklist — item 3 copied from the last certificate when it is on file
+     * — and the generated AF-PCR-A2. Input must already have passed
+     * renewalRules().
+     *
+     * All or nothing: a failure rolls the rows back and removes the files
+     * stored so far. Like a new application's, the form is generated after
+     * the commit; the admin page generates a missing one on demand.
+     */
+    public function submitRenewal(Request $request, User $user, Accreditation $accreditation): Application
+    {
+        $typeId   = (int) $accreditation->accreditation_type_id;
+        $typeKey  = self::typeKey($typeId) ?? 'practitioner';
+        $typeName = AccreditationType::find($typeId)?->name;
+        $folder   = ApplicantStoragePath::documents($typeName, $user->id);
+        $disk     = Storage::disk('local');
+        $stamp    = time();
+        $changed  = in_array($request->input('renewal.employer_changed'), [true, 1, '1'], true);
+
+        ['core' => $core, 'data' => $data] = $this->carryOver(
+            (array) $request->input('person', []),
+            (array) $request->input('practitioner', []),
+            $accreditation->application
+        );
+
+        $stored = [];
+        $store  = function (UploadedFile $file, string $name) use ($folder, &$stored): string {
+            $path = $file->storeAs($folder, $name, 'local');
+            if (! $path) {
+                throw new \RuntimeException("Could not store {$name}.");
+            }
+
+            return $stored[] = $path;
+        };
+
+        try {
+            $application = DB::transaction(function () use ($request, $user, $typeId, $typeKey, $folder, $disk, $stamp, $changed, $core, $data, $accreditation, $store, &$stored) {
+                $application = Application::create([
+                    'user_id'               => $user->id,
+                    'accreditation_type_id' => $typeId,
+                    'application_type'      => 'renewal',
+                    'tracking_number'       => Application::newTrackingNumber(),
+                    'submitted_at'          => now(),
+                ]);
+
+                $profile = $user->individualProfile ?? IndividualProfile::create(['user_id' => $user->id]);
+                $profile->update($core + array_intersect_key($data['profile'], array_flip(self::PROFILE_FIELDS)));
+
+                IndividualWorkplaceProfile::updateOrCreate(
+                    ['individual_profile_id' => $profile->id],
+                    array_intersect_key($data['workplace'], array_flip(self::WORKPLACE_FIELDS))
+                );
+
+                $photo = $request->file('practitioner.profile.photo');
+
+                PractitionerProfile::create(array_merge(
+                    [
+                        'user_id'                    => $user->id,
+                        'application_id'             => $application->id,
+                        'total_osh_experience_years' => (int) ($data['experience']['total_osh_experience_years'] ?? 0),
+                        'photo_path'                 => $store($photo, "id_photo_{$stamp}." . strtolower($photo->getClientOriginalExtension() ?: 'jpg')),
+                        'employer_changed'           => $changed,
+                    ],
+                    array_intersect_key($data['declarations'], array_flip(self::declarationColumns()))
+                ));
+
+                $this->writeSections($application, $data['sections']);
+
+                // The checklist. Each renewal keeps its own copies, so a later
+                // renewal never overwrites the files an earlier one was judged on.
+                $fields = DocumentField::forAccreditationType($typeId, 'renewal');
+                foreach (self::RENEWAL_DOCUMENTS as $item => [, , $when]) {
+                    if ($when === 'employer_changed' && ! $changed) {
+                        continue;
+                    }
+
+                    $code  = self::renewalDocumentCode($typeKey, $item);
+                    $field = $fields->get($code) ?? throw new \RuntimeException("Document field {$code} is not seeded.");
+                    $name  = "{$code}_{$stamp}.pdf";
+
+                    $upload = $request->file("documents.{$item}");
+                    if ($upload) {
+                        $path = $store($upload, $name);
+                    } elseif ($item === 'PCR_03' && $accreditation->scanned_certificate && $disk->exists($accreditation->scanned_certificate)) {
+                        $path = "{$folder}/{$name}";
+                        $disk->copy($accreditation->scanned_certificate, $path);
+                        $stored[] = $path;
+                    } else {
+                        throw new \RuntimeException("Renewal document {$item} is missing.");
+                    }
+
+                    $userDoc = UserDocument::create([
+                        'user_id'           => $user->id,
+                        'document_field_id' => $field->id,
+                        'file_path'         => $path,
+                    ]);
+
+                    ApplicationDocument::create([
+                        'application_id'    => $application->id,
+                        'document_field_id' => $field->id,
+                        'user_document_id'  => $userDoc->id,
+                        'status'            => 'pending',
+                    ]);
+                }
+
+                $submitted = ApplicationStatus::findByName('Submitted');
+                if ($submitted) {
+                    ApplicationStatusLog::create([
+                        'application_id' => $application->id,
+                        'status_id'      => $submitted->id,
+                        'updated_by'     => null,
+                        'remarks'        => 'Renewal application submitted by applicant.',
+                    ]);
+                }
+
+                return $application;
+            });
+        } catch (\Throwable $e) {
+            $disk->delete($stored);
+
+            throw $e;
+        }
+
+        try {
+            $this->generateApplicationForm($application);
+        } catch (\Throwable $e) {
+            Log::error('AF-PCR-A2 generation failed for ' . $application->tracking_number . ': ' . $e->getMessage(), ['exception' => $e]);
+        }
+
+        return $application;
+    }
+
+    /** Write an application's CV sections, in the order given. */
+    private function writeSections(Application $application, array $sections): void
+    {
+        foreach (self::SECTIONS as $key => [$model, $fields]) {
+            foreach (array_values($sections[$key] ?? []) as $i => $row) {
+                $model::create(array_merge(
+                    array_intersect_key($row, array_flip($fields)),
+                    [
+                        'user_id'        => $application->user_id,
+                        'application_id' => $application->id,
+                        'sort_order'     => $i,
+                    ]
+                ));
+            }
+        }
     }
 
     /**
@@ -343,7 +661,12 @@ class PractitionerApplicationService
      */
     public function correct(Application $application, array $person, array $input, ?UploadedFile $photo, string $baseDocPath): void
     {
-        $data    = $this->normalize($input);
+        // A renewal's form does not ask everything again: what it keeps
+        // locked stays as the renewal has it.
+        $carried = $application->isRenewal() ? $this->carryOver($person, $input, $application) : null;
+
+        $data    = $carried['data'] ?? $this->normalize($input);
+        $person  = $carried['core'] ?? $person;
         $prac    = $application->practitionerProfile
             ?? PractitionerProfile::create(['user_id' => $application->user_id, 'application_id' => $application->id]);
         $profile = $application->user->individualProfile;
@@ -414,6 +737,17 @@ class PractitionerApplicationService
         if ($newPhoto && $oldPhoto && $oldPhoto !== $newPhoto && Storage::disk('local')->exists($oldPhoto)) {
             Storage::disk('local')->delete($oldPhoto);
         }
+    }
+
+    /** The phone numbers' messages, worded as FATPro registration's. */
+    public function messages(): array
+    {
+        return [
+            'practitioner.profile.contact_number.regex'       => 'The contact number must be a valid PH mobile number (e.g. 09171234567 or +639171234567).',
+            'practitioner.profile.home_telephone_no.regex'    => 'The home telephone number must be a valid 10-digit number (e.g. 0281234567).',
+            'practitioner.profile.company_telephone_no.regex' => 'The company telephone number must be a valid 10-digit number (e.g. 0281234567).',
+            'practitioner.references.*.contact_number.regex'  => 'Each character reference\'s contact number must be a valid PH mobile number (e.g. 09171234567 or +639171234567).',
+        ];
     }
 
     /** Friendlier names for the validation messages. */
@@ -599,20 +933,22 @@ class PractitionerApplicationService
     }
 
     /**
-     * Render the AF-PCN-A1 form to PDF and attach it to the application.
+     * Render the application form to PDF and attach it to the application:
+     * the AF-PCN-A1, or the AF-PCR-A2 for a renewal.
      *
      * @return string the stored path on the local disk
      */
     public function generateApplicationForm(Application $application): string
     {
-        $form = PractitionerForm::fromApplication($application);
+        $renewal = $application->isRenewal();
+        $form    = $renewal ? PractitionerForm::renewalFromApplication($application) : PractitionerForm::fromApplication($application);
 
-        $pdf = Pdf::loadView('practitioner.form.pdf', ['form' => $form])
+        $pdf = Pdf::loadView($renewal ? 'practitioner.renewal-form.pdf' : 'practitioner.form.pdf', ['form' => $form])
             ->setPaper('a4', 'portrait');
 
         $profile = $application->practitionerProfile;
         $folder  = $profile?->photo_path ? dirname($profile->photo_path) : "applications/{$application->id}";
-        $path    = "{$folder}/AF-PCN-A1_{$application->tracking_number}.pdf";
+        $path    = "{$folder}/" . self::formFileName($application);
 
         Storage::disk('local')->put($path, $pdf->output());
 
@@ -664,26 +1000,78 @@ class PractitionerApplicationService
     {
         return $application->documents()
             ->with('userDocument')
-            ->whereHas('documentField', fn ($q) => $q->where('code', self::applicationFormCode($application->accreditation_type_id)))
+            ->whereHas('documentField', fn ($q) => $q->where('code', self::applicationFormCode($application->accreditation_type_id, $application->application_type)))
             ->first();
     }
 
     /**
-     * Point the form document (PRAC_00 / CONS_00) at $path. An existing
-     * document keeps its evaluation status; a new one starts pending like
-     * every upload.
+     * The file of an application's generated form (AF-PCN-A1 / AF-PCR-A2):
+     * its form document's, else the profile's copy, else generated now. Null
+     * for an application with no practitioner record.
+     */
+    public function applicationFormPath(Application $application): ?string
+    {
+        $stored = [
+            $this->applicationFormDocument($application)?->userDocument?->file_path,
+            $application->practitionerProfile?->application_form_path,
+        ];
+
+        foreach ($stored as $path) {
+            if ($path && Storage::disk('local')->exists($path)) {
+                return $path;
+            }
+        }
+
+        return $application->practitionerProfile ? $this->generateApplicationForm($application) : null;
+    }
+
+    /**
+     * The user's latest OSH Practitioner / Consultant application, new or
+     * renewal, in progress or accredited (not archived): the one whose form
+     * their profile shows.
+     */
+    public function latestApplicationOf(User $user): ?Application
+    {
+        return Application::where('user_id', $user->id)
+            ->whereIn('accreditation_type_id', AdminAccess::accreditationDivisionTypes())
+            ->whereNull('archived_at')
+            ->whereHas('practitionerProfile')
+            ->latest('id')
+            ->first();
+    }
+
+    /** "AF-PCN-A1_ARMS2026-AB1234.pdf", or "AF-PCR-A2_…" for a renewal. */
+    public static function formFileName(Application $application): string
+    {
+        return ($application->isRenewal() ? 'AF-PCR-A2' : 'AF-PCN-A1') . "_{$application->tracking_number}.pdf";
+    }
+
+    /**
+     * Point the form document (PRAC_00 / CONS_00, PRAC_R00 / CONS_R00 on a
+     * renewal) at $path. An existing document keeps its evaluation status; a
+     * new one starts pending like every upload.
      */
     private function attachApplicationForm(Application $application, string $path): ?ApplicationDocument
     {
-        $field = DocumentField::where('code', self::applicationFormCode($application->accreditation_type_id))->first();
+        $field = DocumentField::where('code', self::applicationFormCode($application->accreditation_type_id, $application->application_type))->first();
         if (! $field) {
             return null;
         }
 
-        $userDoc = UserDocument::updateOrCreate(
-            ['user_id' => $application->user_id, 'document_field_id' => $field->id],
-            ['file_path' => $path, 'value' => null]
-        );
+        // A renewal's form is its own: every renewal keeps a copy, where a new
+        // application has the one form per applicant.
+        $existing = $application->isRenewal()
+            ? ApplicationDocument::with('userDocument')->where('application_id', $application->id)->where('document_field_id', $field->id)->first()?->userDocument
+            : null;
+
+        $userDoc = match (true) {
+            $existing !== null          => tap($existing)->update(['file_path' => $path, 'value' => null]),
+            $application->isRenewal()   => UserDocument::create(['user_id' => $application->user_id, 'document_field_id' => $field->id, 'file_path' => $path]),
+            default                     => UserDocument::updateOrCreate(
+                ['user_id' => $application->user_id, 'document_field_id' => $field->id],
+                ['file_path' => $path, 'value' => null]
+            ),
+        };
 
         $document = ApplicationDocument::firstOrCreate(
             ['application_id' => $application->id, 'document_field_id' => $field->id],

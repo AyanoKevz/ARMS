@@ -17,6 +17,7 @@ class PractitionerProfile extends Model
         'total_osh_experience_years',
         'photo_path',
         'application_form_path',
+        'employer_changed',
         'has_pending_admin_case',
         'has_pending_criminal_case',
         'pending_case_details',
@@ -30,6 +31,7 @@ class PractitionerProfile extends Model
 
     protected $casts = [
         'total_osh_experience_years'   => 'integer',
+        'employer_changed'             => 'boolean',
         'has_pending_admin_case'       => 'boolean',
         'has_pending_criminal_case'    => 'boolean',
         'has_crime_conviction'         => 'boolean',

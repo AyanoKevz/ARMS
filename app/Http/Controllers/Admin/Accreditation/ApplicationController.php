@@ -6,6 +6,7 @@ use App\Http\Controllers\Admin\HCD\ApplicationController as HCDApplicationContro
 use App\Mail\AdminInvitationEmail;
 use App\Models\AdminRole;
 use App\Models\Application;
+use App\Models\InterviewSlot;
 use App\Models\PendingAdmin;
 use Barryvdh\DomPDF\Facade\Pdf;
 use Illuminate\Http\Request;
@@ -37,6 +38,10 @@ class ApplicationController extends HCDApplicationController
         $parentResponse = parent::dashboard($request);
         $viewData = $parentResponse->getData();
         $viewData['division'] = $this->divisionStats();
+
+        // Applicants book from these, so none open means nobody can book an
+        // interview. Not cached: opening one clears the notice at once.
+        $viewData['hasOpenSlots'] = InterviewSlot::open()->exists();
 
         return view('admin.accreditation.dashboard', $viewData);
     }

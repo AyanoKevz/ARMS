@@ -133,6 +133,58 @@ return new class extends Migration
             $table->index(['subject_type', 'subject_id'], 'audit_logs_subject_idx');
         });
 
+        // ── Email log ─────────────────────────────────────────────────────────
+        // One row per recipient of every e-mail ARMS sends, written by
+        // App\Services\EmailLogger once the mail server has accepted it (sent)
+        // or refused it (failed). Append-only, like the audit trail: names,
+        // roles and the record are copied in at sending time, and there are
+        // no foreign keys, so a row outlives the account or application.
+        Schema::create('email_logs', function (Blueprint $table) {
+            $table->id();
+
+            $table->string('status', 10);
+            // sent | failed
+            $table->string('subject')->nullable();
+            $table->string('mailable', 100)->nullable();
+            // Class name, e.g. "AdminApplicationSubmittedEmail"
+
+            $table->string('recipient_email');
+            $table->string('recipient_name')->nullable();
+            $table->string('recipient_division', 50)->nullable();
+            $table->string('recipient_role', 50)->nullable();
+            // An admin's division and role, or "Applicant" for an applicant account.
+
+            $table->unsignedBigInteger('actor_user_id')->nullable();
+            $table->string('actor_name')->nullable();
+            $table->string('actor_division', 50)->nullable();
+            $table->string('actor_role', 50)->nullable();
+            // Who was signed in when the e-mail was sent or queued; none for
+            // the scheduler and the public forms.
+
+            $table->unsignedBigInteger('application_id')->nullable();
+            $table->unsignedBigInteger('accreditation_type_id')->nullable();
+            $table->string('record_label', 100)->nullable();
+            // e.g. "ARMS-2026-000001", "NTC-000012"
+
+            $table->text('error')->nullable();
+            $table->string('message_id')->nullable();
+            // The Message-ID the mail server accepted it under: what to search
+            // for in the sender's mailbox, or in a bounce, to trace it further.
+            $table->unsignedTinyInteger('attempt')->nullable();
+            // Which try of a queued e-mail (the worker retries a failure);
+            // none when it was sent straight from the request.
+            $table->timestamp('created_at')->useCurrent();
+
+            // HCD's pages: e-mails sent to, or by, one role.
+            $table->index(['recipient_division', 'recipient_role', 'created_at'], 'email_logs_recipient_idx');
+            $table->index(['actor_division', 'actor_role', 'created_at'], 'email_logs_actor_idx');
+            // Accreditation's page: OSH Practitioner / OSH Consultant e-mails
+            // (its sent-to / sent-by-the-division halves use the two above).
+            $table->index(['accreditation_type_id', 'created_at'], 'email_logs_type_idx');
+            // The nightly prune of rows past EmailLog::RETENTION_MONTHS.
+            $table->index('created_at', 'email_logs_created_idx');
+        });
+
         // ── Foreign keys PostgreSQL leaves unindexed ──────────────────────────
         // MySQL indexes every foreign key on its own; PostgreSQL (the live
         // Supabase database) does not, and an unindexed foreign key makes every
@@ -162,6 +214,7 @@ return new class extends Migration
     public function down(): void
     {
         // Children before the tables their foreign keys point at.
+        Schema::dropIfExists('email_logs');
         Schema::dropIfExists('audit_logs');
         Schema::dropIfExists('sessions');
         Schema::dropIfExists('password_reset_tokens');

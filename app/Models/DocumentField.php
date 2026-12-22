@@ -103,13 +103,19 @@ class DocumentField extends Model
      * validated against the practitioner uploads and vice versa — harmless
      * while every added rule was `nullable`, but wrong the moment one is not.
      * A group with a NULL type is shared and always included.
+     *
+     * Groups are also asked on one kind of application only when they say so
+     * (document_types.application_type): the OSH Practitioner / Consultant
+     * renewal has its own checklist, kept out of the new application's.
      */
-    public static function forAccreditationType(int $accreditationTypeId): \Illuminate\Support\Collection
+    public static function forAccreditationType(int $accreditationTypeId, string $applicationType = 'new'): \Illuminate\Support\Collection
     {
-        return static::allCached()->filter(function (self $field) use ($accreditationTypeId) {
-            $typeId = $field->documentType?->accreditation_type_id;
+        return static::allCached()->filter(function (self $field) use ($accreditationTypeId, $applicationType) {
+            $type   = $field->documentType;
+            $typeId = $type?->accreditation_type_id;
 
-            return $typeId === null || (int) $typeId === $accreditationTypeId;
+            return ($typeId === null || (int) $typeId === $accreditationTypeId)
+                && ($type === null || $type->appliesTo($applicationType));
         });
     }
 }

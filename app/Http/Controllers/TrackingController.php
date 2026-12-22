@@ -109,7 +109,7 @@ class TrackingController extends Controller
      * The practitioner's rejected AF-PCN-A1, while the application waits for
      * the applicant's corrections; null otherwise.
      */
-    private function applicationFormToCorrect(Application $application): ?ApplicationDocument
+    public function applicationFormToCorrect(Application $application): ?ApplicationDocument
     {
         if (! $application->isPractitioner()
             || $application->latestStatus?->status?->name !== 'For Update') {
@@ -142,6 +142,18 @@ class TrackingController extends Controller
         if (! $application) {
             return back()->with('error', 'Application not found.');
         }
+
+        return $this->bookInterviewFor($request, $application);
+    }
+
+    /**
+     * bookInterview() for an application already resolved — the tracking
+     * page's by tracking number, the practitioner portal's renewal by its
+     * owner (Applicant\PractitionerRenewalController).
+     */
+    public function bookInterviewFor(Request $request, Application $application)
+    {
+        $application->loadMissing(['latestStatus.status', 'interview', 'user']);
 
         if (! $this->choosesInterviewSlot($application)) {
             return back()->with('error', $application->interview
@@ -224,7 +236,7 @@ class TrackingController extends Controller
      * Approved Accreditation division (Practitioner / Consultant) applicants
      * choose their own interview slot; FATPro interviews are set by HCD.
      */
-    private function choosesInterviewSlot(Application $application): bool
+    public function choosesInterviewSlot(Application $application): bool
     {
         return AdminAccess::isAccreditationDivisionType($application->accreditation_type_id)
             && $application->latestStatus?->status?->name === 'Scheduled for Interview'
@@ -250,6 +262,14 @@ class TrackingController extends Controller
         if (!$application) {
             return back()->with('error', 'Application not found.');
         }
+
+        return $this->resubmitFor($request, $application);
+    }
+
+    /** resubmitAll() for an application already resolved (see bookInterviewFor()). */
+    public function resubmitFor(Request $request, Application $application)
+    {
+        $application->loadMissing(['instructors.credentials', 'accreditationType', 'latestStatus.status']);
         $statusName = $application->latestStatus?->status?->name;
         if ($statusName !== 'For Update') {
             return back()->with('error', 'Invalid action. You can only resubmit documents if your application status is "For Update".');
@@ -280,7 +300,9 @@ class TrackingController extends Controller
             'cv_files.*' => ['required', 'file', 'mimes:pdf', 'max:15360'],
             'legal03_file' => ['nullable', 'file', 'mimes:pdf', 'max:15360'],            'credential_files' => ['nullable', 'array'],
             'credential_files.*' => ['required', 'file', 'mimes:pdf', 'max:15360'],
-        ], $formDoc ? $practitioners->correctionRules($request) : []), [], $formDoc ? $practitioners->attributes() : []);
+        ], $formDoc ? $practitioners->correctionRules($request, $application) : []),
+            $formDoc ? $practitioners->messages() : [],
+            $formDoc ? ($application->isRenewal() ? $practitioners->renewalAttributes() : $practitioners->attributes()) : []);
 
         $userId      = $application->user_id;
 
@@ -617,6 +639,14 @@ class TrackingController extends Controller
         if (!$application) {
             return back()->with('error', 'Application not found.');
         }
+
+        return $this->submitPaymentFor($request, $application);
+    }
+
+    /** submitPaymentPublic() for an application already resolved (see bookInterviewFor()). */
+    public function submitPaymentFor(Request $request, Application $application)
+    {
+        $application->loadMissing(['latestStatus.status', 'payment', 'accreditationType']);
 
         // Same condition the tracking page uses to show the upload form: a
         // hand-made POST must not replace a proof of payment that is already

@@ -21,6 +21,8 @@ use App\Http\Controllers\Applicant\PostTrainingReportController;
 use App\Http\Controllers\Admin\HCD\NtcController as AdminNtcController;
 use App\Http\Controllers\Admin\HCD\PostTrainingReportController as AdminPostTrainingReportController;
 use App\Http\Controllers\Admin\HCD\AuditLogController as AdminAuditLogController;
+use App\Http\Controllers\Admin\HCD\EmailLogController as HCDEmailLogController;
+use App\Http\Controllers\Admin\Accreditation\EmailLogController as AccreditationEmailLogController;
 use App\Http\Controllers\Admin\HCD\GraduateVisitorController as AdminGraduateVisitorController;
 use App\Http\Controllers\GraduateLookupController;
 use App\Http\Controllers\Admin\HCD\FirstAiderCertificateController as AdminFirstAiderCertificateController;
@@ -71,7 +73,7 @@ Route::post('/register', [RegistrationController::class, 'store'])->name('regist
 Route::post('/register/practitioner/preview', [RegistrationController::class, 'previewPractitioner'])->name('register.practitioner.preview')->middleware('throttle:30,1');
 
 // Email verification link
-Route::get('/verify-email/{token}', [RegistrationController::class, 'verify'])->name('register.verify');
+Route::get('/verify-email/{token}', [RegistrationController::class, 'verify'])->name('register.verify')->middleware('throttle:20,1');
 
 Route::get('/login', function () {
     if (Auth::check()) {
@@ -94,6 +96,8 @@ Route::middleware(['auth', 'prevent-back-history'])->group(function () {
     Route::get('/profile', [ProfileController::class, 'index'])->name('profile.index');
     Route::post('/profile', [ProfileController::class, 'update'])->name('profile.update');
     Route::post('/profile/change-password', [ProfileController::class, 'changePassword'])->name('profile.change_password');
+    // Before /profile/{user}, which would take "application-form" for a user id.
+    Route::get('/profile/application-form', [ProfileController::class, 'applicationForm'])->name('profile.application_form');
     Route::get('/profile/{user}', [ProfileController::class, 'show'])->name('profile.show');
 
     Route::prefix('applicant')->name('applicant.')->group(function () {
@@ -119,12 +123,17 @@ Route::middleware(['auth', 'prevent-back-history'])->group(function () {
             return back();
         })->name('notifications.mark_all_read');
 
-        // ── OSH Practitioner / Consultant renewal: the AF-PCR-A2 form ─────
-        // The form and its Review Details only; it cannot be submitted yet.
+        // ── OSH Practitioner / Consultant renewal: the AF-PCR-A2 ───────────
+        // Filed and followed here (not on the public tracking page): the
+        // form, then the renewal's interview booking, corrections and payment.
         Route::middleware('practitioner.portal')->prefix('practitioner/renewal')->group(function () {
             Route::get('/', [PractitionerRenewalController::class, 'index'])->name('practitioner.renewal');
+            Route::post('/', [PractitionerRenewalController::class, 'store'])->name('practitioner.renewal.store')->middleware('throttle:5,1');
             Route::post('/preview', [PractitionerRenewalController::class, 'preview'])->name('practitioner.renewal.preview')->middleware('throttle:30,1');
             Route::get('/certificate', [PractitionerRenewalController::class, 'certificate'])->name('practitioner.renewal.certificate');
+            Route::post('/interview', [PractitionerRenewalController::class, 'bookInterview'])->name('practitioner.renewal.interview')->middleware('throttle:10,1');
+            Route::post('/resubmit', [PractitionerRenewalController::class, 'resubmit'])->name('practitioner.renewal.resubmit')->middleware('throttle:5,1');
+            Route::post('/payment', [PractitionerRenewalController::class, 'payment'])->name('practitioner.renewal.payment')->middleware('throttle:5,1');
         });
 
         // ── FATPro-only pages: closed to the practitioner portal ──────────
@@ -171,7 +180,6 @@ Route::middleware(['auth', 'prevent-back-history'])->group(function () {
         Route::post('/post-training/stage-document', [PostTrainingReportController::class, 'stageDocument'])->name('post_training.stage_document')->middleware('throttle:60,1');
         Route::post('/post-training/participant-photo', [PostTrainingReportController::class, 'stageParticipantPhoto'])->name('post_training.participant_photo')->middleware('throttle:120,1');
         Route::post('/post-training/{ntcReport}', [PostTrainingReportController::class, 'store'])->name('post_training.store')->middleware('throttle:10,1');
-        Route::post('/post-training/{postTrainingReport}/reupload', [PostTrainingReportController::class, 'reuploadBatch'])->name('post_training.reupload_batch')->middleware('throttle:10,1');
         Route::post('/post-training/{postTrainingReport}/participants', [PostTrainingReportController::class, 'updateParticipants'])->name('post_training.participants.update')->middleware('throttle:10,1');
         Route::post('/post-training/{postTrainingReport}/instructors', [PostTrainingReportController::class, 'updateInstructors'])->name('post_training.instructors.update')->middleware('throttle:10,1');
         Route::post('/post-training/{postTrainingReport}/corrections', [PostTrainingReportController::class, 'submitCorrections'])->name('post_training.corrections')->middleware('throttle:10,1');
@@ -274,6 +282,10 @@ Route::middleware(['auth', 'prevent-back-history'])->group(function () {
             Route::get('/audit-logs', [AdminAuditLogController::class, 'index'])->name('audit_logs.index');
             Route::get('/audit-logs/data', [AdminAuditLogController::class, 'data'])->name('audit_logs.data')->middleware('throttle:120,1');
 
+            // Email Logs — sent or failed; each role sees the e-mails sent to or by its role.
+            Route::get('/email-logs', [HCDEmailLogController::class, 'index'])->name('email_logs.index');
+            Route::get('/email-logs/data', [HCDEmailLogController::class, 'data'])->name('email_logs.data')->middleware('throttle:120,1');
+
             // Who used the public Graduate Lookup, and what they searched.
             Route::get('/graduate-visitors', [AdminGraduateVisitorController::class, 'index'])->name('graduate_visitors.index');
             Route::get('/graduate-visitors/data', [AdminGraduateVisitorController::class, 'data'])->name('graduate_visitors.data')->middleware('throttle:120,1');
@@ -307,14 +319,18 @@ Route::middleware(['auth', 'prevent-back-history'])->group(function () {
             Route::prefix('consultant')->name('consultant.')->middleware('admin.division:Accreditation')->group(function () {
                 Route::get('/new/pending', [AccreditationPractitionerController::class, 'consultantPending'])->name('new.pending');
                 Route::get('/new/under-review', [AccreditationPractitionerController::class, 'consultantUnderReview'])->name('new.under_review');
+                Route::get('/renewal/pending', [AccreditationPractitionerController::class, 'consultantRenewalPending'])->name('renewal.pending');
+                Route::get('/renewal/under-review', [AccreditationPractitionerController::class, 'consultantRenewalUnderReview'])->name('renewal.under_review');
             });
 
-            // OSH Practitioner (and OSH Consultant) — new applications.
-            // Accreditation division only. Renewal / Reinstatement is not open
-            // yet (locked in the sidebar), so it has no routes.
+            // OSH Practitioner (and OSH Consultant) — new applications and
+            // renewals, one process. Accreditation division only.
+            // Reinstatement is not open yet.
             Route::prefix('practitioner')->name('practitioner.')->middleware('admin.division:Accreditation')->group(function () {
                 Route::get('/new/pending', [AccreditationPractitionerController::class, 'pending'])->name('new.pending');
                 Route::get('/new/under-review', [AccreditationPractitionerController::class, 'underReview'])->name('new.under_review');
+                Route::get('/renewal/pending', [AccreditationPractitionerController::class, 'renewalPending'])->name('renewal.pending');
+                Route::get('/renewal/under-review', [AccreditationPractitionerController::class, 'renewalUnderReview'])->name('renewal.under_review');
                 Route::get('/applications/{application}', [AccreditationPractitionerController::class, 'show'])->name('show');
                 Route::get('/applications/{application}/application-form', [AccreditationPractitionerController::class, 'applicationForm'])->name('application_form');
                 Route::get('/applications/{application}/photo', [AccreditationPractitionerController::class, 'photo'])->name('photo');
@@ -346,6 +362,12 @@ Route::middleware(['auth', 'prevent-back-history'])->group(function () {
                 Route::get('/accreditations/active', [AccreditationDivisionController::class, 'activeAccreditations'])->name('accreditations.active');
                 Route::get('/accreditations/inactive', [AccreditationDivisionController::class, 'inactiveAccreditations'])->name('accreditations.inactive');
                 Route::get('/applications/archived', [AccreditationDivisionController::class, 'archived'])->name('applications.archived');
+            });
+
+            // Email Logs — sent or failed; the same page for every role in the division.
+            Route::middleware('admin.division:Accreditation')->group(function () {
+                Route::get('/email-logs', [AccreditationEmailLogController::class, 'index'])->name('email_logs.index');
+                Route::get('/email-logs/data', [AccreditationEmailLogController::class, 'data'])->name('email_logs.data')->middleware('throttle:120,1');
             });
         });
     });
@@ -413,5 +435,5 @@ Route::get('/reset-password/{token}', [PasswordResetController::class, 'showRese
 Route::post('/reset-password', [PasswordResetController::class, 'reset'])->name('password.update')->middleware('throttle:5,1');
 
 // Admin Invitation Routes
-Route::get('/admin/setup-password/{token}', [AdminInvitationController::class, 'setupPassword'])->name('admin.setup_password');
-Route::post('/admin/setup-password/{token}', [AdminInvitationController::class, 'storePassword'])->name('admin.setup_password.store');
+Route::get('/admin/setup-password/{token}', [AdminInvitationController::class, 'setupPassword'])->name('admin.setup_password')->middleware('throttle:20,1');
+Route::post('/admin/setup-password/{token}', [AdminInvitationController::class, 'storePassword'])->name('admin.setup_password.store')->middleware('throttle:5,1');

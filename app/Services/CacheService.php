@@ -2,6 +2,11 @@
 
 namespace App\Services;
 
+use App\Models\NtcDocumentType;
+use App\Models\NtcTrainingMode;
+use App\Models\NtcTrainingType;
+use App\Models\PtrDocumentType;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
 
@@ -88,6 +93,30 @@ class CacheService
         return 'arms:accreditation_types';
     }
 
+    // ── NTC / post-training reference lists ─────────────────────────────────
+    // Seeded, changed only by a seeder (deploys clear the cache first). The
+    // FATPro's NTC page lists all four on every load.
+
+    public static function ntcTrainingTypes(): Collection
+    {
+        return self::remember('arms:ref:ntc_training_types', self::TTL_REFERENCE, fn () => NtcTrainingType::all());
+    }
+
+    public static function ntcTrainingModes(): Collection
+    {
+        return self::remember('arms:ref:ntc_training_modes', self::TTL_REFERENCE, fn () => NtcTrainingMode::all());
+    }
+
+    public static function ntcDocumentTypes(): Collection
+    {
+        return self::remember('arms:ref:ntc_document_types', self::TTL_REFERENCE, fn () => NtcDocumentType::all());
+    }
+
+    public static function ptrDocumentTypes(): Collection
+    {
+        return self::remember('arms:ref:ptr_document_types', self::TTL_REFERENCE, fn () => PtrDocumentType::orderBy('sort_order')->get());
+    }
+
     // ── remember() wrapper with graceful fallback ────────────────────────────
 
     /**
@@ -160,6 +189,10 @@ class CacheService
             Cache::forget(self::documentFieldsKey());
             Cache::forget(self::applicationStatusesKey());
             Cache::forget(self::accreditationTypesKey());
+
+            foreach (['ntc_training_types', 'ntc_training_modes', 'ntc_document_types', 'ptr_document_types'] as $list) {
+                Cache::forget("arms:ref:{$list}");
+            }
         } catch (\Throwable $e) {
             Log::warning('ARMS Reference cache bust failed: ' . $e->getMessage());
         }

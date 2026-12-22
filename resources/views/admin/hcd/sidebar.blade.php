@@ -130,3 +130,6 @@
 @if(in_array($isAdminRole, \App\Models\AuditLog::VIEWABLE_ROLES, true))
 <li class="{{ request()->routeIs('admin.hcd.audit_logs.*') ? 'current-page active' : '' }}"><a href="{{ route('admin.hcd.audit_logs.index') }}"><i class="fas fa-history"></i> Audit Logs </a></li>
 @endif
+@if(in_array($isAdminRole, \App\Models\EmailLog::HCD_ROLES, true))
+<li class="{{ request()->routeIs('admin.hcd.email_logs.*') ? 'current-page active' : '' }}"><a href="{{ route('admin.hcd.email_logs.index') }}"><i class="fas fa-envelope-open-text"></i> Email Logs </a></li>
+@endif

@@ -189,8 +189,13 @@ window.initServerTable = function (selector, config) {
         });
     }
 
-    // config.print === false hides the "Print page" button.
-    if (config.print !== false) {
+    // config.print === false hides the "Print page" button. It also needs
+    // DataTables' buttons.print script: without it Buttons throws "Cannot
+    // extend unknown button type: print" and the whole table fails to build,
+    // so a page that does not load it gets no print button instead.
+    const canPrint = !!($.fn.dataTable.ext.buttons && $.fn.dataTable.ext.buttons.print);
+
+    if (config.print !== false && canPrint) {
         buttons.push({
             extend: 'print',
             text: '<i class="fas fa-print me-1 text-muted"></i> Print page',

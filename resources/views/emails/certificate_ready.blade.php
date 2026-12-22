@@ -42,7 +42,7 @@
     </p>
 
     <div class="btn-wrap">
-        <a href="{{ url('/track-application?tracking_number=' . $application->tracking_number) }}" class="btn-primary" style="background-color: #2e7d32 !important; border-color: #2e7d32 !important;">
+        <a href="{{ $application->applicantTrackingUrl() }}" class="btn-primary" style="background-color: #2e7d32 !important; border-color: #2e7d32 !important;">
             Track Application Status
         </a>
     </div>

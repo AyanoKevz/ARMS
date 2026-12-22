@@ -2,12 +2,14 @@
     AF-PCN-A1 page 1 — application type, 1. Profile, 2. Educational
     Attainment, 3. Work Experience. Expects $form, $pdf.
 
-    Every field of the new-applicant form, laid out the way the AF-PCR-A2
-    renewal form is: the application type in a double-ruled box on one line,
-    and the profile in plain full-width rows (no cell spans two rows) with
-    the label on top of each cell. The rows share one six-column grid (the
-    sizer row: 28 / 28 / 11 / 11 / 11 / 11) so the rules line up down the
-    sheet.
+    The application type sits in a double-ruled box on one line. The profile
+    is arranged as on the printed AF-PCN-A1: names, the three addresses,
+    Nature of Business, Workplace and PSIC / Region down the left half; the
+    personal details and contact numbers beside them on the right, each
+    address two rows tall, TIN No. and PRC No. two rows tall. Every cell has
+    its label on top. The rows share one six-column grid (the sizer row:
+    26 / 22 / 23 / 8 / 7 / 14, measured off the printed form) so the rules
+    line up down the sheet.
 --}}
 @php $f = $form['field']; @endphp
 <div class="af-page" data-af-page="1">
@@ -27,7 +29,7 @@
         @include('practitioner.form._section', ['number' => 1, 'title' => 'Profile'])
         <table class="af-fields">
             <tr class="af-sizer">
-                <td class="af-w-28"></td><td class="af-w-28"></td><td class="af-w-11"></td><td class="af-w-11"></td><td class="af-w-11"></td><td class="af-w-11"></td>
+                <td class="af-w-26"></td><td class="af-w-22"></td><td class="af-w-23"></td><td class="af-w-8"></td><td class="af-w-7"></td><td class="af-w-14"></td>
             </tr>
             <tr class="af-band">
                 <td colspan="2">
@@ -71,43 +73,44 @@
                     </table>
                 </td>
             </tr>
-            {{-- Personal details --}}
+            {{-- City Address beside Date of Birth / Citizenship and Height / Religion --}}
             <tr>
+                @include('practitioner.form._cell', ['label' => 'City Address (Number & Street, Town/City, Province, Zip Code)', 'value' => $f['city_address'], 'span' => 2, 'rows' => 2])
                 @include('practitioner.form._cell', ['label' => 'Date of Birth:', 'value' => $f['birthday']])
-                @include('practitioner.form._cell', ['label' => 'Citizenship:', 'value' => $f['citizenship']])
-                @include('practitioner.form._cell', ['label' => 'Height (cm):', 'value' => $f['height'], 'span' => 2])
-                @include('practitioner.form._cell', ['label' => 'Weight (kg):', 'value' => $f['weight'], 'span' => 2])
+                @include('practitioner.form._cell', ['label' => 'Citizenship:', 'value' => $f['citizenship'], 'span' => 3])
             </tr>
             <tr>
-                @include('practitioner.form._cell', ['label' => 'Religion:', 'value' => $f['religion']])
-                @include('practitioner.form._cell', ['label' => 'Blood Type:', 'value' => $f['blood_type']])
-                @include('practitioner.form._cell', ['label' => 'TIN No.:', 'value' => $f['tin'], 'span' => 2])
-                @include('practitioner.form._cell', ['label' => 'PRC No. (if any):', 'value' => $f['prc_no'], 'span' => 2])
+                @include('practitioner.form._cell', ['label' => 'Height (cm):', 'value' => $f['height']])
+                @include('practitioner.form._cell', ['label' => 'Religion:', 'value' => $f['religion'], 'span' => 3])
             </tr>
 
-            {{-- Addresses and contact numbers --}}
+            {{-- Home/Provincial Address beside Weight / Blood Type, TIN No. and PRC No. --}}
             <tr>
-                @include('practitioner.form._cell', ['label' => 'City Address (Number & Street, Town/City, Province, Zip Code)', 'value' => $f['city_address'], 'span' => 6])
+                @include('practitioner.form._cell', ['label' => 'Home/Provincial Address', 'value' => $f['home_address'], 'span' => 2, 'rows' => 2])
+                @include('practitioner.form._cell', ['label' => 'Weight (kg):', 'value' => $f['weight']])
+                @include('practitioner.form._cell', ['label' => 'TIN No.:', 'value' => $f['tin'], 'span' => 2, 'rows' => 2])
+                @include('practitioner.form._cell', ['label' => 'PRC No. (if any):', 'value' => $f['prc_no'], 'rows' => 2])
             </tr>
             <tr>
-                @include('practitioner.form._cell', ['label' => 'Home/Provincial Address', 'value' => $f['home_address'], 'span' => 2])
+                @include('practitioner.form._cell', ['label' => 'Blood Type:', 'value' => $f['blood_type']])
+            </tr>
+
+            {{-- Business Address beside SSS/GSIS / Cellular and Home No. / Co. Tel No. --}}
+            <tr>
+                @include('practitioner.form._cell', ['label' => 'Business Address', 'value' => $f['business_address'], 'span' => 2, 'rows' => 2])
+                @include('practitioner.form._cell', ['label' => 'SSS/GSIS No.:', 'value' => $f['sss']])
+                @include('practitioner.form._cell', ['label' => 'Cellular Phone No. (if any):', 'value' => $f['cellular'], 'span' => 3])
+            </tr>
+            <tr>
                 @include('practitioner.form._cell', ['label' => 'Home No.:', 'value' => $f['home_tel'], 'span' => 2])
-                @include('practitioner.form._cell', ['label' => 'Cellular Phone No. (if any):', 'value' => $f['cellular'], 'span' => 2])
-            </tr>
-            <tr>
-                @include('practitioner.form._cell', ['label' => 'Business Address', 'value' => $f['business_address'], 'span' => 2])
                 @include('practitioner.form._cell', ['label' => 'Co. Tel No.:', 'value' => $f['co_tel'], 'span' => 2])
-                @include('practitioner.form._cell', ['label' => 'Fax No.:', 'value' => $f['fax'], 'span' => 2])
-            </tr>
-            <tr>
-                @include('practitioner.form._cell', ['label' => 'SSS/GSIS No.:', 'value' => $f['sss'], 'span' => 2])
-                @include('practitioner.form._cell', ['label' => 'E-mail:', 'value' => $f['email'], 'span' => 4, 'plain' => true])
             </tr>
 
             {{-- Workplace --}}
             <tr>
                 @include('practitioner.form._cell', ['label' => 'Nature of Business / Specific Product / Type of Service:', 'value' => $f['nature'], 'span' => 2, 'strong' => true])
-                @include('practitioner.form._cell', ['label' => 'PSIC Code:', 'value' => $f['psic'], 'span' => 4, 'strong' => true])
+                @include('practitioner.form._cell', ['label' => 'E-mail:', 'value' => $f['email'], 'span' => 2, 'plain' => true])
+                @include('practitioner.form._cell', ['label' => 'Fax No.:', 'value' => $f['fax'], 'span' => 2])
             </tr>
             <tr>
                 <td colspan="2">
@@ -126,8 +129,10 @@
                     </span>
                 </td>
             </tr>
+            {{-- As on the printed AF-PCN-A1: PSIC Code, Region, GEO Code and Zip Code in one shaded row. --}}
             <tr class="af-shade">
-                @include('practitioner.form._cell', ['label' => 'Region:', 'value' => $f['region'], 'span' => 2, 'strong' => true])
+                @include('practitioner.form._cell', ['label' => 'PSIC Code:', 'value' => $f['psic'], 'strong' => true])
+                @include('practitioner.form._cell', ['label' => 'Region:', 'value' => $f['region'], 'strong' => true])
                 @include('practitioner.form._cell', ['label' => 'GEO Code:', 'value' => $f['geo'], 'span' => 2, 'strong' => true])
                 @include('practitioner.form._cell', ['label' => 'Zip Code:', 'value' => $f['zip'], 'span' => 2, 'strong' => true])
             </tr>

@@ -61,7 +61,7 @@
             @foreach($pctSummary['steps'] as $step)
             @php
                 $stepStatus = $step['status'];
-                $isUntimed  = $stepStatus === 'pending';
+                $isUntimed  = in_array($stepStatus, ['pending', 'skipped'], true);
 
                 $stepClass = match ($stepStatus) {
                     'completed' => 'pct-step-completed',
@@ -108,7 +108,7 @@
                             <i class="bi bi-stopwatch me-1"></i>({{ $timeFmt }}) &nbsp;&nbsp;{{ round($s / 32400, 1) }} days / {{ $step['target_label'] }}
                         </span>
                         @else
-                        <span class="pct-step-badge pct-sla-pending">{{ $step['target_label'] }} target</span>
+                        <span class="pct-step-badge pct-sla-pending">{{ $stepStatus === 'skipped' ? 'Skipped — no interview' : $step['target_label'] . ' target' }}</span>
                         @endif
                     </div>
                     @if(! $isUntimed)

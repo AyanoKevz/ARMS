@@ -8,7 +8,10 @@ use App\Models\GraduateSearch;
 use App\Models\GraduateVisitor;
 use App\Models\PostTrainingReport;
 use App\Models\PtrParticipant;
+use App\Rules\Turnstile;
+use App\Support\Honeypot;
 use Illuminate\Http\Request;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\URL;
@@ -68,16 +71,33 @@ class GraduateLookupController extends Controller
     /** Step 2: record the request and e-mail the access link. */
     public function store(Request $request)
     {
+        // Spam bots fill in public forms that send e-mail, putting their own
+        // link in the name to have it mailed from OSHC's address. One caught
+        // by the hidden trap is answered as if the link was sent; nothing is.
+        if (Honeypot::caught($request, 'Graduate Lookup')) {
+            return redirect()->route('graduates.request')
+                ->with('sent_to', (string) $request->input('email'));
+        }
+
+        // What the visitor types goes into the e-mail and HCD's log: no links
+        // and no HTML, and a name is letters only.
+        $noLinks = 'not_regex:/https?:|www\.|[<>]/i';
+
         $data = $request->validate([
-            'name'         => ['required', 'string', 'max:150'],
-            'organization' => ['required', 'string', 'max:255'],
+            'name'         => ['required', 'string', 'max:150', "regex:/^[\pL\pM][\pL\pM .,'’-]*$/u"],
+            'organization' => ['required', 'string', 'max:255', $noLinks],
             'email'        => ['required', 'email', 'max:255'],
-            'purpose'      => ['required', 'string', 'max:500'],
-        ], [], [
+            'purpose'      => ['required', 'string', 'max:500', $noLinks],
+            Turnstile::FIELD => Turnstile::rules(),
+        ], [
+            'name.regex'   => 'Enter your full name using letters only.',
+            'not_regex'    => 'The :attribute cannot contain links or HTML.',
+        ], [
             'name' => 'full name',
         ]);
 
-        $visitor = GraduateVisitor::create($data + [
+        // The security check's token was only for Cloudflare.
+        $visitor = GraduateVisitor::create(Arr::except($data, Turnstile::FIELD) + [
             'ip_address' => $request->ip(),
             'user_agent' => mb_substr((string) $request->userAgent(), 0, 500),
         ]);

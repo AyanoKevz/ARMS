@@ -10,6 +10,8 @@ use Illuminate\Validation\Rules\Password as PasswordRule;
 use App\Models\User;
 use Illuminate\Support\Facades\Mail;
 use App\Mail\PasswordChangedEmail;
+use App\Rules\Turnstile;
+use App\Support\Honeypot;
 
 class PasswordResetController extends Controller
 {
@@ -31,7 +33,15 @@ class PasswordResetController extends Controller
      */
     public function sendResetLinkEmail(Request $request)
     {
-        $request->validate(['email' => 'required|email']);
+        // A bot caught by the hidden trap is told the link was sent; nothing is.
+        if (Honeypot::caught($request, 'Forgot Password')) {
+            return back()->with(['status' => __(Password::RESET_LINK_SENT)]);
+        }
+
+        $request->validate([
+            'email'          => 'required|email',
+            Turnstile::FIELD => Turnstile::rules(),
+        ]);
         
         // Ensure user actually exists and is fully verified/registered
         $user = User::where('email', $request->email)->first();

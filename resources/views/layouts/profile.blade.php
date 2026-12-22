@@ -69,8 +69,8 @@
                                 <h5 class="fw-bold mb-1">{{ $user->name }}</h5>
                                 <p class="text-muted small mb-3">{{ $user->email }}</p>
                                 
-                                <span class="badge {{ $user->role && strtolower($user->role->name) === 'admin' ? 'bg-primary' : 'bg-success' }} mb-2">
-                                    {{ $user->role ? 'Admin' : $user->profile_type }}
+                                <span class="badge {{ $accountLabel === 'Admin' ? 'bg-primary' : 'bg-success' }} mb-2">
+                                    {{ $accountLabel }}
                                 </span>
 
                                 @if(!$readOnly)
@@ -234,6 +234,27 @@
                                         <label class="form-label">Address</label>
                                         <input type="text" class="form-control" name="address" value="{{ old('address', $profile->address ?? '') }}" {{ $readOnly ? 'disabled' : '' }}>
                                     </div>
+                                </div>
+                            @endif
+
+                            {{-- OSH Practitioner / Consultant: the latest application form --}}
+                            @if($applicationForm)
+                                <h5 class="profile-section-title">Application Form</h5>
+                                <div class="profile-form-file">
+                                    <i class="bi bi-file-earmark-pdf profile-form-file-icon"></i>
+                                    <div class="profile-form-file-body">
+                                        <div class="profile-form-file-name">
+                                            {{ $applicationForm->isRenewal() ? 'Renewal Application Form' : 'Application Form' }}
+                                            <span class="profile-form-file-code">DOLE-BWC {{ $applicationForm->isRenewal() ? 'AF-PCR-A2' : 'AF-PCN-A1' }}</span>
+                                        </div>
+                                        <div class="profile-form-file-meta">
+                                            Tracking No. {{ $applicationForm->tracking_number }}
+                                            · Submitted {{ ($applicationForm->submitted_at ?? $applicationForm->created_at)->format('F d, Y') }}
+                                        </div>
+                                    </div>
+                                    <a href="{{ route('profile.application_form') }}" target="_blank" rel="noopener" class="btn btn-outline-primary btn-sm">
+                                        <i class="bi bi-eye me-1"></i> View
+                                    </a>
                                 </div>
                             @endif
 

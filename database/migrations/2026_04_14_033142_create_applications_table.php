@@ -37,6 +37,10 @@ return new class extends Migration
             // Also serves application_type on its own, and the dashboard's
             // per-year date range on created_at.
             $table->index(['application_type', 'created_at'], 'idx_apps_type_created');
+            // The Accreditation division's lists (one type's new applications or
+            // renewals, newest first), its dashboard counts and the daily archive
+            // run. Also serves the accreditation_type_id foreign key.
+            $table->index(['accreditation_type_id', 'application_type', 'created_at'], 'idx_apps_acctype_type_created');
             $table->index('compliance_due_date');
             $table->index('reapply_after');
         });
@@ -222,8 +226,8 @@ return new class extends Migration
         // lead a composite index above are already served by it. The table
         // drops in down() take these indexes with them.
         if (Schema::getConnection()->getDriverName() !== 'mysql') {
+            // accreditation_type_id leads idx_apps_acctype_type_created.
             Schema::table('applications', function (Blueprint $table) {
-                $table->index('accreditation_type_id', 'idx_fk_applications_accreditation_type_id');
                 $table->index('assigned_evaluator_id', 'idx_fk_applications_assigned_evaluator_id');
             });
 

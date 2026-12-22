@@ -58,6 +58,7 @@ class DocumentTypeSeeder extends Seeder
                 'name' => 'Practitioner Documentary Requirements',
                 'code' => 'PRAC_DOCS',
                 'accreditation_type_id' => $practitioner?->id,
+                'application_type' => 'new',
             ],
 
             // ── Consultant (individual) ──────────────────────────────────
@@ -66,6 +67,22 @@ class DocumentTypeSeeder extends Seeder
                 'name' => 'Consultant Documentary Requirements',
                 'code' => 'CONS_DOCS',
                 'accreditation_type_id' => $consultant?->id,
+                'application_type' => 'new',
+            ],
+
+            // ── Practitioner / Consultant renewal (AF-PCR-A2) ────────────
+            // Asked on a renewal only, in place of the new-application list.
+            [
+                'name' => 'Practitioner Renewal Requirements',
+                'code' => 'PRAC_RENEWAL_DOCS',
+                'accreditation_type_id' => $practitioner?->id,
+                'application_type' => 'renewal',
+            ],
+            [
+                'name' => 'Consultant Renewal Requirements',
+                'code' => 'CONS_RENEWAL_DOCS',
+                'accreditation_type_id' => $consultant?->id,
+                'application_type' => 'renewal',
             ],
         ];
 
@@ -75,6 +92,7 @@ class DocumentTypeSeeder extends Seeder
                 [
                     'name'                  => $type['name'],
                     'accreditation_type_id' => $type['accreditation_type_id'],
+                    'application_type'      => $type['application_type'] ?? null,
                 ]
             );
         }

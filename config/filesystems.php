@@ -47,7 +47,10 @@ return [
         'local' => [
             'driver' => 'local',
             'root' => $effectivePrivatePath,
-            'serve' => true,
+            // Off: private uploads are only ever served by the app's own
+            // controllers, which check who is asking. Laravel's built-in
+            // /storage/{path} route for this disk is not needed.
+            'serve' => false,
             'throw' => false,
             'report' => false,
         ],

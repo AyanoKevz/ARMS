@@ -285,7 +285,8 @@
 }
 
 /* ── 1. Profile grid ───────────────────────────────────────────────────── */
-/* Plain full-width rows, label on top of each cell (see _cell.blade.php). */
+/* Arranged as on the printed AF-PCN-A1, label on top of each cell (see
+   _cell.blade.php); the addresses and TIN / PRC No. span two rows. */
 .af-fields td {
     border: 1px solid #000000;
     padding: 1px 5px 2px;

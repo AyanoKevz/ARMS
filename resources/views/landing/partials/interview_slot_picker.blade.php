@@ -1,7 +1,8 @@
 {{--
     Tracking page: an approved OSH Practitioner / Consultant applicant chooses
     one of the Accreditation division's interview slots from a calendar.
-    Posts to TrackingController::bookInterview.
+    Posts to TrackingController::bookInterview — or to $bookUrl, the
+    practitioner portal's renewal (Applicant/PractitionerRenewalController).
 
     Expects $application and $slotsByDate (upcoming slots, booked or not,
     grouped by Y-m-d). Taken slots show as Fully Booked; a date whose slots
@@ -29,7 +30,7 @@
             Slots are first come, first served, and your choice cannot be changed online once confirmed.
         </p>
 
-        <form method="POST" action="{{ route('track.interview.book') }}" class="ti-picker" data-ti-form
+        <form method="POST" action="{{ $bookUrl ?? route('track.interview.book') }}" class="ti-picker" data-ti-form
               data-ti-days="{{ $calendarDays->toJson() }}"
               data-ti-today="{{ now()->toDateString() }}"
               data-ti-initial="{{ $earliestDate ?: '' }}">

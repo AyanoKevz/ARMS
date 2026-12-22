@@ -9,7 +9,8 @@
       $f        array  — name, label, type, col, required, placeholder, help,
                          hint, options, rows, min, max, step, attrs, accept, allowedExt
                          (type 'ph-address': a Region or City dropdown from the
-                         PSGC list — part 'region' | 'city', pair = shared key)
+                         PSGC list — part 'region' | 'city', pair = shared key;
+                         phContact 'mobile' | 'landline': FATPro's phone formats)
                          (hint: a short muted note on the label's own line, e.g.
                          "(if any)", so the input stays level with its row
                          neighbours; help: a longer note on its own line, or
@@ -58,7 +59,29 @@
     // Blank optional fields print as "N/A" on the AF-PCN-A1 form (display
     // only — nothing is stored); see App\Support\PractitionerForm.
     $label       = $f['label'];
+
+    // A PH phone number in FATPro registration's formats: 'mobile' (09… or
+    // +639…) or 'landline' (10 digits). ph-fields.js keeps it to those as it
+    // is typed; PractitionerApplicationService checks it again.
+    $phContact = $f['phContact'] ?? null;
+    if ($phContact === 'mobile') {
+        $attrs .= ' pattern="^(09|\+639)\d{9}$" maxlength="13" inputmode="tel" data-ph-contact="mobile"';
+    } elseif ($phContact === 'landline') {
+        $attrs .= ' pattern="[0-9]{10}" maxlength="10" inputmode="numeric" data-ph-contact="landline"';
+    }
+    $feedback = match ($phContact) {
+        'mobile'   => 'Enter a valid PH mobile number (e.g. 09171234567).',
+        'landline' => 'Enter a valid 10-digit telephone number (e.g. 0281234567).',
+        default    => $label . ' is required.',
+    };
 @endphp
+
+{{-- The region / city dropdowns and the phone formats run on ph-fields.js. --}}
+@if($type === 'ph-address' || $phContact)
+    @pushOnce('scripts', 'ph-fields')
+        <script src="{{ \App\Support\AssetVersion::url('js/ph-fields.js') }}" defer></script>
+    @endPushOnce
+@endif
 
 <div class="{{ $col }} prac-field" data-label="{{ $label }}">
     @if($type !== 'yesno')
@@ -99,9 +122,6 @@
             {{-- Region ($f['part'] 'region') or city ('city') from the PSGC
                  list, filled by ph-fields.js; data-value is the answer on file.
                  The pair shares one key, so the city follows its region. --}}
-            @pushOnce('scripts', 'ph-fields')
-                <script src="{{ \App\Support\AssetVersion::url('js/ph-fields.js') }}" defer></script>
-            @endPushOnce
             <select class="form-select form-select-sm" id="{{ $id }}" name="{{ $name }}"
                     data-ph-address-{{ ($f['part'] ?? 'region') === 'city' ? 'city' : 'region' }}="{{ $f['pair'] ?? 'person' }}"
                     data-value="{{ $current }}"
@@ -166,6 +186,6 @@
     @endswitch
 
     @if(! in_array($type, ['file', 'yesno'], true))
-        <div class="invalid-feedback prac-feedback">{{ $label }} is required.</div>
+        <div class="invalid-feedback prac-feedback">{{ $feedback }}</div>
     @endif
 </div>

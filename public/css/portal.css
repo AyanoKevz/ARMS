@@ -772,13 +772,45 @@ body, button, input, select, textarea {
     display: none;
 }
 
-.nav.child_menu > li.nav-locked > a {
-    pointer-events: none;
-    cursor: not-allowed;
-    opacity: .45;
+/* ── Renewal pages, FATPro and OSH Practitioner / Consultant ─────────────
+   The "Current Accreditation" card at the top
+   (applicant/partials/current_accreditation): two to a row on a narrow
+   screen, all in one row, divided, from lg up. */
+.acc-current {
+    border-top: none;
+    border-left: 4px solid var(--portal-gold, #d4ac4b);
 }
 
-.nav-lock-icon {
-    margin-left: 6px;
-    font-size: .7rem;
+.acc-current-title {
+    color: #2A3F54;
+}
+
+.acc-current-label {
+    margin-bottom: .25rem;
+    color: #6c757d;
+    font-size: .8rem;
+    text-transform: uppercase;
+}
+
+.acc-current-value {
+    margin-bottom: 0;
+    color: #2A3F54;
+    font-size: 1.1rem;
+    font-weight: 700;
+    overflow-wrap: anywhere;
+}
+
+.acc-current-value.is-number {
+    color: #0b3d91;
+}
+
+.acc-current-status {
+    padding: 6px 12px;
+    font-size: .9rem;
+}
+
+@media (min-width: 992px) {
+    .acc-current-item:not(:last-child) {
+        border-right: 1px solid #dee2e6;
+    }
 }

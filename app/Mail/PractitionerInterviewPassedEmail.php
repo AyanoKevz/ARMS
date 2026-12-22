@@ -30,7 +30,9 @@ class PractitionerInterviewPassedEmail extends Mailable implements ShouldQueue
 
     public function envelope(): Envelope
     {
-        return new Envelope(subject: 'Congratulations! You Passed the Panel Interview (' . $this->application->tracking_number . ')');
+        return new Envelope(subject: ($this->application->skipsInterview()
+            ? 'Your Renewal Documents Are Approved — For Recommendation ('
+            : 'Congratulations! You Passed the Panel Interview (') . $this->application->tracking_number . ')');
     }
 
     public function content(): Content

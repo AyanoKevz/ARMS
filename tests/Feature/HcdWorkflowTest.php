@@ -1152,6 +1152,113 @@ test('optional documents not uploaded in renewal are not created and thus hidden
     expect($optAppDoc)->toBeNull();
 });
 
+test('seeded FATPro applications carry only the FATPro checklist, not the Practitioner or Consultant one', function () {
+    $fatproDocs = fn () => ApplicationDocument::whereHas('application', fn ($q) => $q->where('accreditation_type_id', $this->fatproTypeId));
+
+    expect($fatproDocs()->count())->toBeGreaterThan(0)
+        ->and($fatproDocs()->whereHas('documentField.documentType', fn ($q) => $q->where('accreditation_type_id', '!=', $this->fatproTypeId))->count())->toBe(0);
+
+    // And so the evaluator's page shows only FATPro sections.
+    $application = Application::where('accreditation_type_id', $this->fatproTypeId)->whereHas('documents')->firstOrFail();
+
+    $this->actingAs(User::where('email', 'data@oshc.dole.gov.ph')->firstOrFail())
+        ->get(route('admin.hcd.applications.show', $application))
+        ->assertOk()
+        ->assertSee('Legal Requirements to Operate Business')
+        ->assertDontSee('Practitioner Documentary Requirements')
+        ->assertDontSee('Consultant Documentary Requirements')
+        ->assertDontSee('Practitioner Renewal Requirements')
+        ->assertDontSee('Consultant Renewal Requirements');
+});
+
+test('a FATPro renewal ignores Practitioner and Consultant uploads', function () {
+    Mail::fake();
+
+    $applicant = User::forceCreate([
+        'email' => 'app_renewal_scope@example.com',
+        'password' => bcrypt('password'),
+        'role_id' => Role::firstOrCreate(['name' => 'Applicant'])->id,
+        'profile_type' => 'Organization',
+    ]);
+
+    \App\Models\OrganizationProfile::create([
+        'user_id' => $applicant->id,
+        'name' => 'Scope Test Organization',
+        'address' => 'Test Address',
+        'email' => 'app_renewal_scope@example.com',
+        'head_name' => 'Head Name',
+        'designation' => 'Director',
+    ]);
+
+    $previous = Application::create([
+        'user_id' => $applicant->id,
+        'accreditation_type_id' => $this->fatproTypeId,
+        'application_type' => 'new',
+        'tracking_number' => 'ARMS-TEST-SCOPE-PREV',
+    ]);
+
+    \App\Models\Accreditation::create([
+        'user_id' => $applicant->id,
+        'application_id' => $previous->id,
+        'accreditation_type_id' => $this->fatproTypeId,
+        'accreditation_number' => '235-240101-049',
+        'date_of_accreditation' => '2024-01-01',
+        'validity_date' => '2027-01-01',
+        'status' => 'active',
+    ]);
+
+    // The FATPro's documents on file, so the required ones carry forward.
+    foreach (DocumentField::whereHas('documentType', fn ($q) => $q->where('accreditation_type_id', $this->fatproTypeId))->get() as $field) {
+        UserDocument::create([
+            'user_id' => $applicant->id,
+            'document_field_id' => $field->id,
+            'file_path' => $field->input_type === 'file' ? "dummy_files/test_document_{$field->code}.pdf" : null,
+            'value' => $field->input_type === 'file' ? null : ($field->input_type === 'date' ? '2026-01-01' : 'test value'),
+        ]);
+    }
+
+    $file = \Illuminate\Http\UploadedFile::fake()->create('doc.pdf', 100, 'application/pdf');
+    $credential = fn (string $type) => ['number' => "{$type}-123", 'issued_date' => '2026-01-01', 'validity_date' => '2028-01-01', 'pdf' => $file];
+
+    $this->actingAs($applicant)
+        ->withoutMiddleware(\Illuminate\Foundation\Http\Middleware\ValidateCsrfToken::class)
+        ->post(route('applicant.renewal.store'), [
+            'application_type' => 'renewal',
+            'org_name' => 'Scope Test Organization',
+            'org_address' => 'Test Address',
+            'head_name' => 'Head Name',
+            'head_sex' => 'Female',
+            'org_email' => 'app_renewal_scope@example.com',
+            'rep_full_name' => 'Rep Full Name',
+            'rep_sex' => 'Male',
+            'rep_position' => 'Rep Position',
+            'rep_contact_number' => '09171234567',
+            'rep_email' => 'rep@example.com',
+            'documents' => [
+                'LEGAL_02_TYPE' => 'DTI',
+                // Another accreditation type's requirements.
+                'PRAC_07' => $file,
+                'CONS_R05' => $file,
+            ],
+            'instructors' => [[
+                'first_name' => 'John',
+                'last_name' => 'Doe',
+                'sex' => 'Male',
+                'service_agreement' => $file,
+                'cv' => $file,
+                'credentials' => ['EMS' => $credential('EMS'), 'TM1' => $credential('TM1'), 'NTTC' => $credential('NTTC')],
+            ]],
+        ])
+        ->assertRedirect();
+
+    $renewal = Application::where('user_id', $applicant->id)->where('application_type', 'renewal')->firstOrFail();
+    $codes   = ApplicationDocument::where('application_id', $renewal->id)->with('documentField')->get()->pluck('documentField.code');
+
+    expect($codes)->toContain('LEGAL_01')
+        ->and($codes)->not->toContain('PRAC_07')
+        ->and($codes)->not->toContain('CONS_R05');
+});
+
 test('ntc document evaluation auto-saves immediately without deleting file or sending mail', function () {
     $this->withoutExceptionHandling();
     Mail::fake();

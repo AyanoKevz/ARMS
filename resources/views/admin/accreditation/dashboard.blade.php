@@ -22,6 +22,19 @@
 
     <div class="clearfix"></div>
 
+    {{-- ── No open interview slots: applicants cannot book until one is opened ── --}}
+    @unless($hasOpenSlots)
+    <div class="dash-slot-alert" role="alert">
+        <div class="dash-slot-alert-text">
+            <strong>No open interview slots.</strong>
+            Applicants can't book an interview until you open one.
+        </div>
+        <a href="{{ route('admin.accreditation.division.interviews.slots') }}" class="btn btn-sm btn-warning dash-slot-alert-btn">
+            Manage Interview Slots <i class="bi bi-arrow-right"></i>
+        </a>
+    </div>
+    @endunless
+
     {{-- ── OSH Practitioner & OSH Consultant ── --}}
     <p class="dash-section-title">OSH Practitioner &amp; OSH Consultant</p>
     <div class="row mb-4">
@@ -38,9 +51,9 @@
             </a>
         </div>
 
-        {{-- Renewal Applications (not open yet, so the card does not link) --}}
+        {{-- Renewal Applications --}}
         <div class="col-xl-3 col-md-6 mb-3">
-            <div class="stat-card stat-card-amber stat-card-static">
+            <a href="{{ route('admin.accreditation.practitioner.renewal.pending') }}" class="stat-card stat-card-amber">
                 <div class="stat-card-icon amber"><i class="bi bi-arrow-repeat"></i></div>
                 <div class="stat-card-body">
                     <div class="stat-card-num">{{ $p['renewal']['pending'] + $p['renewal']['under_review'] + $c['renewal']['pending'] + $c['renewal']['under_review'] }}</div>
@@ -48,7 +61,7 @@
                     <div class="stat-card-sub">Practitioner: {{ $p['renewal']['pending'] }} Pending · {{ $p['renewal']['under_review'] }} Under Review</div>
                     <div class="stat-card-sub">Consultant: {{ $c['renewal']['pending'] }} Pending · {{ $c['renewal']['under_review'] }} Under Review</div>
                 </div>
-            </div>
+            </a>
         </div>
 
         {{-- Scheduled Interviews --}}

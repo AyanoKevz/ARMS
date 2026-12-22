@@ -21,9 +21,13 @@
     $prac        = $application->practitionerProfile;
     $isForUpdate = $status === 'For Update';
     $isPending   = $status === 'Submitted';
-    $formCode    = \App\Services\PractitionerApplicationService::applicationFormCode($application->accreditation_type_id);
-    // OSH Consultant runs through this same page; its lists are its own.
-    $listRoute   = $application->isConsultant() ? 'admin.accreditation.consultant' : 'admin.accreditation.practitioner';
+    $formCode    = \App\Services\PractitionerApplicationService::applicationFormCode($application->accreditation_type_id, $application->application_type);
+    // OSH Consultant runs through this same page; its lists are its own, as
+    // are the renewals'.
+    $isRenewal   = $application->isRenewal();
+    $noInterview = $application->skipsInterview();
+    $listRoute   = ($application->isConsultant() ? 'admin.accreditation.consultant' : 'admin.accreditation.practitioner')
+        . ($isRenewal ? '.renewal' : '.new');
     $formPath    = $prac?->application_form_path;
 
     $totalDocs    = $documents->count();
@@ -46,14 +50,14 @@
     };
 
     $backUrl = match (true) {
-        in_array($status, ['Under Evaluation', 'For Update'], true) => route($listRoute . '.new.under_review'),
+        in_array($status, ['Under Evaluation', 'For Update'], true) => route($listRoute . '.under_review'),
         $forInterview && $slot !== null                            => route('admin.accreditation.division.interviews.scheduled'),
         $forInterview                                              => route('admin.accreditation.division.interviews.slots'),
         in_array($status, ['For Recommendation', 'Awaiting Payment', 'Payment Verification'], true) => route('admin.accreditation.applications.awaiting_payment'),
         $status === 'Approved' && ! $application->accreditation?->released_at => route('admin.accreditation.applications.releasing'),
         $status === 'Approved'                                     => route('admin.accreditation.division.accreditations.active'),
         $isArchived                                                => route('admin.accreditation.division.applications.archived'),
-        default                                                    => route($listRoute . '.new.pending'),
+        default                                                    => route($listRoute . '.pending'),
     };
 @endphp
 
@@ -66,7 +70,7 @@
      data-server-time="{{ now()->timestamp * 1000 }}"
      data-active-step="{{ $activeStep }}"
      data-pct-status="{{ $pctStatus }}"
-     data-approval-label="Save Approvals and Proceed to Interview"
+     data-approval-label="{{ $noInterview ? 'Save Approvals and Proceed to Recommendation' : 'Save Approvals and Proceed to Interview' }}"
      data-holidays="{{ json_encode($holidays) }}"
      data-interview-timestamp="{{ $interviewState === 'waiting' && $interviewStartsAt ? $interviewStartsAt->timestamp * 1000 : '' }}"
      data-interview-mode="{{ $interview?->mode }}"
@@ -113,9 +117,35 @@
             </button>
             @endif
         </div>
-        <small class="text-muted">New Application &mdash; {{ $application->accreditationTitle() }}</small>
+        <small class="text-muted">{{ $isRenewal ? 'Renewal' : 'New Application' }} &mdash; {{ $application->accreditationTitle() }}</small>
     </div>
 </div>
+
+{{-- ── Renewal: the accreditation it renews, and whether it is interviewed ── --}}
+@if($isRenewal)
+<div class="ai-card d-flex flex-wrap justify-content-between align-items-center gap-3 mb-3">
+    <div>
+        <div class="prac-strip-label">Renewing Accreditation</div>
+        @if($renewedAccreditation)
+            <h4 class="prac-strip-number">{{ $renewedAccreditation->accreditation_number }}</h4>
+            <small class="text-muted d-block">
+                <i class="bi bi-calendar-check me-1"></i>Valid Until: {{ $renewedAccreditation->validity_date?->format('F d, Y') ?? 'N/A' }}
+                &middot; {{ ucfirst($renewedAccreditation->status) }}
+            </small>
+        @else
+            <h4 class="prac-strip-number">—</h4>
+        @endif
+    </div>
+    <div class="text-md-end">
+        <div class="prac-strip-label">Change of Employer or Position</div>
+        @if($noInterview)
+            <span class="badge bg-success px-3 py-2"><i class="bi bi-check2-circle me-1"></i>No — interview skipped</span>
+        @else
+            <span class="badge bg-primary px-3 py-2"><i class="bi bi-people-fill me-1"></i>Yes — panel interview required</span>
+        @endif
+    </div>
+</div>
+@endif
 
 {{-- ── Accreditation strip (FATPro's), once the payment is validated ── --}}
 @if($application->accreditation)

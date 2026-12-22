@@ -6,15 +6,14 @@ use App\Http\Controllers\Controller;
 use App\Mail\AdminNtcSubmittedEmail;
 use App\Mail\NtcCancelledEmail;
 use App\Models\Accreditation;
-use App\Models\Application;
 use App\Models\Instructor;
 use App\Models\NtcDocument;
 use App\Models\NtcDocumentType;
 use App\Models\NtcReport;
-use App\Models\NtcTrainingMode;
 use App\Models\NtcTrainingType;
-use App\Models\PtrDocumentType;
 use App\Models\User;
+use App\Services\CacheService;
+use App\Support\ApplicantState;
 use App\Support\ApplicantStoragePath;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
@@ -198,28 +197,14 @@ class NtcController extends Controller
         $user = Auth::user();
 
         // Block access if accreditation is revoked
-        $latestAccreditation = Accreditation::where('user_id', $user->id)->latest()->first();
+        $latestAccreditation = ApplicantState::latestAccreditation($user->id);
         if ($latestAccreditation && $latestAccreditation->status === 'revoked') {
             return redirect()->route('applicant.dashboard')
                 ->with('error', 'Your accreditation has been revoked. You cannot access or submit a Submission report.');
         }
 
         // Block access if there is an ongoing renewal/reinstatement application
-        $hasOngoingRenewal = Application::where('user_id', $user->id)
-            ->whereIn('application_type', ['renewal', 'reinstatement'])
-            ->whereHas('latestStatus', function ($q) {
-                $q->whereHas('status', function ($q2) {
-                    $q2->whereIn('name', [
-                        'Submitted',
-                        'Under Evaluation',
-                        'For Update',
-                        'Scheduled for Interview',
-                        'Awaiting Payment',
-                        'Payment Verification',
-                    ]);
-                });
-            })
-            ->exists();
+        $hasOngoingRenewal = ApplicantState::hasOngoingRenewal($user->id);
 
         if ($hasOngoingRenewal) {
             return redirect()->route('applicant.dashboard')
@@ -261,9 +246,10 @@ class NtcController extends Controller
         // report gets it rather than querying for it once per row.
         $ntcReports->each->useTrainingsOf($ntcReports);
 
-        $trainingTypes  = NtcTrainingType::all();
-        $trainingModes  = NtcTrainingMode::all();
-        $documentTypes  = NtcDocumentType::all();
+        // Reference lists: cached (CacheService), not read on every visit.
+        $trainingTypes  = CacheService::ntcTrainingTypes();
+        $trainingModes  = CacheService::ntcTrainingModes();
+        $documentTypes  = CacheService::ntcDocumentTypes();
 
         // ── Post Training Report ──────────────────────────────────────────────
         // Filed from this same page: every training submission starts at the
@@ -285,7 +271,7 @@ class NtcController extends Controller
             ->sortByDesc('submitted_at')
             ->values();
 
-        $ptrDocumentTypes = PtrDocumentType::orderBy('sort_order')->get();
+        $ptrDocumentTypes = CacheService::ptrDocumentTypes();
 
         // Earliest allowed training start date (10 working days from today)
         $earliestStartDate = NtcReport::earliestAllowedStartDate()->format('Y-m-d');
@@ -318,28 +304,14 @@ class NtcController extends Controller
         $user = Auth::user();
 
         // Block submission if accreditation is revoked
-        $latestAccreditation = Accreditation::where('user_id', $user->id)->latest()->first();
+        $latestAccreditation = ApplicantState::latestAccreditation($user->id);
         if ($latestAccreditation && $latestAccreditation->status === 'revoked') {
             return redirect()->route('applicant.dashboard')
                 ->with('error', 'Your accreditation has been revoked. You cannot access or submit a Submission report.');
         }
 
         // Block submission if there is an ongoing renewal/reinstatement application
-        $hasOngoingRenewal = Application::where('user_id', $user->id)
-            ->whereIn('application_type', ['renewal', 'reinstatement'])
-            ->whereHas('latestStatus', function ($q) {
-                $q->whereHas('status', function ($q2) {
-                    $q2->whereIn('name', [
-                        'Submitted',
-                        'Under Evaluation',
-                        'For Update',
-                        'Scheduled for Interview',
-                        'Awaiting Payment',
-                        'Payment Verification',
-                    ]);
-                });
-            })
-            ->exists();
+        $hasOngoingRenewal = ApplicantState::hasOngoingRenewal($user->id);
 
         if ($hasOngoingRenewal) {
             return redirect()->route('applicant.dashboard')
@@ -495,7 +467,7 @@ class NtcController extends Controller
         $user = Auth::user();
 
         // Block access if accreditation is revoked
-        $latestAccreditation = Accreditation::where('user_id', $user->id)->latest()->first();
+        $latestAccreditation = ApplicantState::latestAccreditation($user->id);
         if ($latestAccreditation && $latestAccreditation->status === 'revoked') {
             abort(403, 'Your accreditation has been revoked.');
         }
@@ -525,7 +497,7 @@ class NtcController extends Controller
         $user = Auth::user();
 
         // Block if accreditation is revoked
-        $latestAccreditation = Accreditation::where('user_id', $user->id)->latest()->first();
+        $latestAccreditation = ApplicantState::latestAccreditation($user->id);
         if ($latestAccreditation && $latestAccreditation->status === 'revoked') {
             return redirect()->route('applicant.dashboard')
                 ->with('error', 'Your accreditation has been revoked. You cannot access or submit a Submission report.');
@@ -598,7 +570,7 @@ class NtcController extends Controller
         $user = Auth::user();
 
         // Block if accreditation is revoked
-        $latestAccreditation = Accreditation::where('user_id', $user->id)->latest()->first();
+        $latestAccreditation = ApplicantState::latestAccreditation($user->id);
         if ($latestAccreditation && $latestAccreditation->status === 'revoked') {
             return redirect()->route('applicant.dashboard')
                 ->with('error', 'Your accreditation has been revoked. You cannot access or submit a Submission report.');
@@ -720,28 +692,14 @@ class NtcController extends Controller
         }
 
         // Block if accreditation is revoked
-        $latestAccreditation = Accreditation::where('user_id', $user->id)->latest()->first();
+        $latestAccreditation = ApplicantState::latestAccreditation($user->id);
         if ($latestAccreditation && $latestAccreditation->status === 'revoked') {
             return redirect()->route('applicant.dashboard')
                 ->with('error', 'Your accreditation has been revoked. You cannot access or submit a Submission report.');
         }
 
         // Block if there is an ongoing renewal/reinstatement application
-        $hasOngoingRenewal = Application::where('user_id', $user->id)
-            ->whereIn('application_type', ['renewal', 'reinstatement'])
-            ->whereHas('latestStatus', function ($q) {
-                $q->whereHas('status', function ($q2) {
-                    $q2->whereIn('name', [
-                        'Submitted',
-                        'Under Evaluation',
-                        'For Update',
-                        'Scheduled for Interview',
-                        'Awaiting Payment',
-                        'Payment Verification',
-                    ]);
-                });
-            })
-            ->exists();
+        $hasOngoingRenewal = ApplicantState::hasOngoingRenewal($user->id);
 
         if ($hasOngoingRenewal) {
             return redirect()->route('applicant.dashboard')

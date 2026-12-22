@@ -25,6 +25,8 @@
 
                     <form id="forgotPasswordForm" method="POST" action="{{ route('password.email') }}" novalidate>
                         @csrf
+                        @include('partials.honeypot')
+
                         {{-- Email --}}
                         <div class="mb-4">
                             <label for="email" class="form-label fw-semibold">Email Address <span class="text-danger">*</span></label>
@@ -34,6 +36,8 @@
                             <div class="invalid-feedback">{{ $message }}</div>
                             @enderror
                         </div>
+
+                        @include('partials.turnstile')
 
                         <button type="submit" class="btn-login mt-2" id="forgotSubmitBtn">
                             <span id="forgotSubmitText">

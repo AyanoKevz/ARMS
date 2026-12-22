@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Models\Relations\HasLatestOne;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 
@@ -84,11 +85,39 @@ class Application extends Model
     }
 
     /**
+     * A renewal / reinstatement is unfinished until it is Approved (or
+     * rejected / deleted): while it is at any of these, the FATPro cannot
+     * submit another, nor NTC or post-training reports.
+     */
+    public const ONGOING_RENEWAL_STATUSES = [
+        'Submitted',
+        'Under Evaluation',
+        'For Update',
+        'Scheduled for Interview',
+        'Awaiting Payment',
+        'Payment Verification',
+    ];
+
+    /** Renewals / reinstatements still being processed. */
+    public function scopeOngoingRenewal($query)
+    {
+        return $query->whereIn('application_type', ['renewal', 'reinstatement'])
+            ->whereHas('latestStatus.status', fn ($status) => $status->whereIn('name', self::ONGOING_RENEWAL_STATUSES));
+    }
+
+    /**
      * Get the latest status log (current status).
+     *
+     * A HasLatestOne: filtering on it (whereHas('latestStatus', …), the
+     * status lists, dashboard counts and the applicant sidebar) reads only
+     * each application's own logs instead of grouping the whole log table.
      */
     public function latestStatus()
     {
-        return $this->hasOne(ApplicationStatusLog::class)->latestOfMany();
+        $log = $this->newRelatedInstance(ApplicationStatusLog::class);
+
+        return (new HasLatestOne($log->newQuery(), $this, $log->getTable() . '.application_id', $this->getKeyName()))
+            ->latestOfMany();
     }
 
     /**
@@ -256,11 +285,58 @@ class Application extends Model
     /** The admin list a brand-new submission lands in. */
     public function adminPendingUrl(): string
     {
+        $renewal = $this->isRenewal();
+
         return match (true) {
-            $this->isConsultant()                     => route('admin.accreditation.consultant.new.pending'),
-            $this->isHandledByAccreditationDivision() => route('admin.accreditation.practitioner.new.pending'),
+            $this->isConsultant()                     => route($renewal ? 'admin.accreditation.consultant.renewal.pending' : 'admin.accreditation.consultant.new.pending'),
+            $this->isHandledByAccreditationDivision() => route($renewal ? 'admin.accreditation.practitioner.renewal.pending' : 'admin.accreditation.practitioner.new.pending'),
+            $renewal                                  => route('admin.hcd.renewal.pending'),
             default                                   => route('admin.hcd.applications.pending'),
         };
+    }
+
+    /**
+     * Where the applicant follows this application: the public tracking page,
+     * or — for an OSH Practitioner / Consultant renewal, which is filed and
+     * followed in the practitioner portal — the portal's Renewal page.
+     */
+    public function applicantTrackingUrl(): string
+    {
+        return $this->isRenewal() && $this->isHandledByAccreditationDivision()
+            ? route('applicant.practitioner.renewal')
+            : route('track', ['tracking_number' => $this->tracking_number]);
+    }
+
+    /** Whether this is a renewal (not a new application or a reinstatement). */
+    public function isRenewal(): bool
+    {
+        return strtolower((string) $this->application_type) === 'renewal';
+    }
+
+    /**
+     * The accreditation an OSH Practitioner / Consultant renewal renews: the
+     * applicant's latest of the type other than the one this renewal earned.
+     */
+    public function renewedAccreditation(): ?Accreditation
+    {
+        return Accreditation::where('user_id', $this->user_id)
+            ->where('accreditation_type_id', $this->accreditation_type_id)
+            ->where(fn ($q) => $q->whereNull('application_id')->orWhere('application_id', '!=', $this->id))
+            ->latest('id')
+            ->first();
+    }
+
+    /** A tracking number not yet in use: ARMS{year}-{2 letters}{4 digits}, e.g. ARMS2026-AB0123. */
+    public static function newTrackingNumber(): string
+    {
+        $year = now()->format('Y');
+
+        do {
+            $number = "ARMS{$year}-" . chr(random_int(65, 90)) . chr(random_int(65, 90))
+                . str_pad((string) random_int(0, 9999), 4, '0', STR_PAD_LEFT);
+        } while (static::where('tracking_number', $number)->exists());
+
+        return $number;
     }
 
     /**
@@ -271,11 +347,19 @@ class Application extends Model
      * again: an approved evaluation goes straight to payment, and PCT Steps 4-6
      * (Pending Interview / Interview / Interview Result) are never started.
      *
+     * An OSH Practitioner / Consultant renewal skips it only when there is no
+     * change of employer or position (practitioner_profiles.employer_changed);
+     * a change is interviewed as a new application is.
+     *
      * Reinstatement is deliberately NOT included — a lapsed accreditation is
      * re-assessed in full, interview included.
      */
     public function skipsInterview(): bool
     {
-        return strtolower((string) $this->application_type) === 'renewal';
+        if (! $this->isRenewal()) {
+            return false;
+        }
+
+        return ! $this->isPractitioner() || $this->practitionerProfile?->employer_changed === false;
     }
 }

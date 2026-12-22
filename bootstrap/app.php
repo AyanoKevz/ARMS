@@ -28,6 +28,9 @@ return Application::configure(basePath: dirname(__DIR__))
         // Verification links live for one hour, so hourly keeps abandoned
         // registrations (and the password hashes they carry) from lingering.
         $schedule->command('pending-registrations:prune')->hourly();
+        // Email Logs keep a year (EmailLog::RETENTION_MONTHS): older rows go
+        // nightly, so the log and its pages stay small.
+        $schedule->command('model:prune', ['--model' => [\App\Models\EmailLog::class]])->dailyAt('02:00');
     })
     ->withMiddleware(function (Middleware $middleware): void {
         // Inject security response headers on every web request.

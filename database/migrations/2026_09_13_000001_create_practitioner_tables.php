@@ -87,7 +87,12 @@ return new class extends Migration
             // disk, not in individual_profiles.photo_path (the public portal avatar).
             $table->string('application_form_path')->nullable();
             // The generated DOLE-BWC AF-PCN-A1 PDF the Accreditation admins open
-            // from the application.
+            // from the application (the AF-PCR-A2 on a renewal).
+
+            $table->boolean('employer_changed')->nullable();
+            // A renewal's "change of employer or position" answer: Yes asks for
+            // checklist items 6 – 7 and the panel interview; No skips the
+            // interview. Null on a new application.
 
             // The five yes/no disclosures. Nullable so an in-progress record can
             // tell "not answered yet" from an explicit "No".
@@ -250,6 +255,11 @@ return new class extends Migration
                 ->after('code')
                 ->constrained()
                 ->cascadeOnDelete();
+
+            // 'new' / 'renewal': a checklist asked on that kind of application
+            // only — the Practitioner and Consultant renewals (AF-PCR-A2) have
+            // their own. NULL is asked on both, as every FATPro group is.
+            $table->string('application_type', 20)->nullable()->after('accreditation_type_id');
         });
 
         // ── Staging column for the unverified registration ──────────────
@@ -326,6 +336,7 @@ return new class extends Migration
             }
 
             $table->dropConstrainedForeignId('accreditation_type_id');
+            $table->dropColumn('application_type');
         });
 
         Schema::dropIfExists('practitioner_references');

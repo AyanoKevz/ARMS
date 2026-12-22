@@ -39,10 +39,14 @@
     </div>
 </div>
 @elseif($passed)
+@php $noInterview = $application->skipsInterview(); @endphp
 <div class="tn-card is-success">
-    <div class="tn-head"><i class="bi bi-patch-check-fill"></i> Interview Passed — For Recommendation</div>
+    <div class="tn-head"><i class="bi bi-patch-check-fill"></i> {{ $noInterview ? 'Documents Approved' : 'Interview Passed' }} — For Recommendation</div>
     <div class="tn-body">
-        Congratulations on passing the panel interview! Your application is being recommended for approval to the
+        {{ $noInterview
+            ? 'Every document of your renewal has been approved, and with no change of employer or position no interview is needed.'
+            : 'Congratulations on passing the panel interview!' }}
+        Your {{ $noInterview ? 'renewal' : 'application' }} is being recommended for approval to the
         Office of the Executive Director. We will email you the payment instructions
         ({{ $application->paymentAmount() }} Pesos) once it is approved.
     </div>
@@ -71,7 +75,7 @@
             default                         => 'This application will not proceed and has been closed and archived.',
         } }}
         @if($application->reapply_after)
-            You may submit a new application on or after <strong>{{ $application->reapply_after->format('F j, Y') }}</strong>.
+            You may submit a new {{ $application->isRenewal() ? 'renewal' : 'application' }} on or after <strong>{{ $application->reapply_after->format('F j, Y') }}</strong>.
         @else
             Please contact the Accreditation Division for assistance.
         @endif

@@ -35,7 +35,8 @@
 
     <div class="btn-wrap">
         @if(in_array($application->application_type, ['renewal', 'reinstatement']))
-            <a href="{{ route('admin.hcd.renewal.pending') }}" class="btn-primary">
+            {{-- An OSH Practitioner / Consultant renewal lands in the Accreditation division's list. --}}
+            <a href="{{ $application->isHandledByAccreditationDivision() ? $application->adminPendingUrl() : route('admin.hcd.renewal.pending') }}" class="btn-primary">
                 View Pending Renewals
             </a>
         @else

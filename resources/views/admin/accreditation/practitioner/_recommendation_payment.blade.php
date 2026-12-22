@@ -26,7 +26,7 @@
         <h5>Recommendation Form</h5>
     </div>
     <div class="x_content p-3 mt-2">
-        <p class="text-muted small">This application has passed the interview stage. Fill out the recommendation form details and generate the PDF to print.</p>
+        <p class="text-muted small">{{ $application->skipsInterview() ? 'Every document of this renewal is approved and it needs no interview.' : 'This application has passed the interview stage.' }} Fill out the recommendation form details and generate the PDF to print.</p>
 
         <form action="{{ route('admin.accreditation.practitioner.generate_recommendation', $application->id) }}" method="POST" target="_blank" class="mb-3">
             @csrf

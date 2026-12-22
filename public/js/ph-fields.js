@@ -7,7 +7,9 @@
    the landing page already enforces.
 
    Selects marked data-ph-address-region / -city wire themselves on
-   load (the Practitioner / Consultant person fields); see wireMarked().
+   load, and inputs marked data-ph-contact are formatted wherever they
+   appear (the Practitioner / Consultant form); see wireMarked() and
+   markedContact().
 
    The register lives in public/data/ph-locations.json — 17 regions
    and 1,634 cities and municipalities, about 20 KB. It is fetched
@@ -285,6 +287,8 @@
      * The shared key pairs a region with its city; data-value is the answer
      * already on file, if any. Grids that build rows on the fly (the Post
      * Training directory) call wireAddress() themselves instead.
+     *
+     * Inputs marked data-ph-contact are handled by markedContact() below.
      */
     function wireMarked() {
         var regionSelects = document.querySelectorAll('select[data-ph-address-region]');
@@ -295,7 +299,31 @@
 
             wireAddress(regionSel, citySel);
         });
+
     }
+
+    /**
+     * <input data-ph-contact="mobile|landline">: formatted as typed, and
+     * flagged while it cannot be a real number — as wireContact() does, but
+     * listened for on the document, so inputs added later (a cloned character
+     * reference card) are covered too. Inputs wired directly are left to that.
+     */
+    function markedContact(e) {
+        var input = e.target;
+        if (!input || !input.hasAttribute || !input.hasAttribute('data-ph-contact') || input.phWired) return;
+
+        var landline = input.getAttribute('data-ph-contact') === 'landline';
+
+        if (e.type === 'input') {
+            (landline ? formatLandline : formatMobile)(input);
+        }
+
+        var valid = landline ? isLandline(input.value) : isMobile(input.value);
+        input.classList.toggle('is-invalid', input.value !== '' && !valid);
+    }
+
+    document.addEventListener('input', markedContact);
+    document.addEventListener('focusout', markedContact);
 
     if (document.readyState === 'loading') {
         document.addEventListener('DOMContentLoaded', wireMarked);

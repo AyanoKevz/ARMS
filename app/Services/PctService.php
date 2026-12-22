@@ -129,6 +129,14 @@ class PctService
     public const INTERVIEW_STEPS = [4, 5, 6];
 
     /**
+     * The same for an OSH Practitioner / Consultant renewal with no change of
+     * employer or position: only Set up Interview Schedule and Panel
+     * Interview are skipped — Step 6 (Interview Result and Recommendation)
+     * still times the recommendation form, which every application gets.
+     */
+    public const PRACTITIONER_INTERVIEW_STEPS = [4, 5];
+
+    /**
      * Initialize PCT when an application is first moved to evaluation.
      * Auto-completes Steps 1 (Submission) and 2 (Receipt of Requirements)
      * since these are system-automatic steps.
@@ -224,6 +232,33 @@ class PctService
 
         $application->unsetRelation('pctEntries');
         $application->unsetRelation('activePctEntry');
+    }
+
+    /**
+     * A renewal with no change of employer or position, its documents all
+     * approved: Step 3 completes and Step 6 (the recommendation) starts —
+     * Steps 4 and 5, the interview's, are skipped.
+     */
+    public function startPractitionerRecommendation(Application $application): void
+    {
+        $application->pctEntries()->where('step_number', 3)->whereNull('completed_at')->first()?->complete();
+
+        if (! $application->pctEntries()->where('step_number', 6)->exists()) {
+            $this->startStep($application, 6);
+        }
+
+        $application->unsetRelation('pctEntries');
+        $application->unsetRelation('activePctEntry');
+    }
+
+    /** The steps an application never runs: its interview's, when it skips the interview. */
+    public function skippedSteps(Application $application): array
+    {
+        if (! $application->skipsInterview()) {
+            return [];
+        }
+
+        return $application->isPractitioner() ? self::PRACTITIONER_INTERVIEW_STEPS : self::INTERVIEW_STEPS;
     }
 
     /**
@@ -392,19 +427,25 @@ class PctService
         if ($application->isPractitioner()) {
             $statusName = $application->latestStatus?->status?->name;
             $afterInterview = ['For Recommendation', 'Awaiting Payment', 'Payment Verification', 'Approved'];
+            $noInterview    = $application->skipsInterview();
             if (in_array($statusName, ['Under Evaluation', 'For Update', 'Scheduled for Interview', ...$afterInterview], true)) {
                 $this->startPractitionerEvaluation($application);
                 if ($statusName === 'For Update') {
                     $application->pctEntries()->where('step_number', 3)->first()?->pause();
                 } else {
-                    if ($statusName !== 'Under Evaluation') {
+                    if ($statusName !== 'Under Evaluation' && ! $noInterview) {
                         $this->completePractitionerEvaluation($application);
                     }
                     if ($statusName === 'Scheduled for Interview' && $application->interview()->exists()) {
                         $this->schedulePractitionerInterview($application);
                     } elseif (in_array($statusName, $afterInterview, true)) {
-                        $this->createCompletedStep($application, 5, Carbon::now());
-                        $this->startPractitionerInterviewResult($application);
+                        if ($noInterview) {
+                            // Steps 4 – 5 never run; the recommendation is Step 6.
+                            $this->startPractitionerRecommendation($application);
+                        } else {
+                            $this->createCompletedStep($application, 5, Carbon::now());
+                            $this->startPractitionerInterviewResult($application);
+                        }
                         if ($statusName !== 'For Recommendation') {
                             $this->startPractitionerPayment($application);
                             if ($statusName === 'Payment Verification') {
@@ -747,7 +788,7 @@ class PctService
         // Report them as explicitly skipped rather than perpetually pending, and
         // take their target days out of the overall SLA.
         $stepDefs     = $this->stepsFor($application);
-        $skippedSteps = (! $application->isPractitioner() && $application->skipsInterview()) ? self::INTERVIEW_STEPS : [];
+        $skippedSteps = $this->skippedSteps($application);
         $totalTarget  = array_sum(array_column($stepDefs, 'target_days'));
         foreach ($skippedSteps as $skippedStep) {
             $totalTarget -= $stepDefs[$skippedStep]['target_days'];
@@ -760,8 +801,9 @@ class PctService
         // only the difference between their targets.
         $exactTargets = collect($stepDefs)->contains(fn ($def) => isset($def['target_seconds']));
         if ($exactTargets) {
+            $counted     = array_diff(array_keys($stepDefs), $skippedSteps);
             $totalTarget = round(
-                array_sum(array_map(fn ($num) => self::addedTargetSeconds($stepDefs, $num), array_keys($stepDefs))) / self::WORKING_DAY_SECONDS,
+                array_sum(array_map(fn ($num) => self::addedTargetSeconds($stepDefs, $num), $counted)) / self::WORKING_DAY_SECONDS,
                 1
             );
         }

@@ -4,6 +4,7 @@ namespace Database\Seeders;
 
 use App\Models\DocumentField;
 use App\Models\DocumentType;
+use App\Services\PractitionerApplicationService;
 use Illuminate\Database\Seeder;
 
 class DocumentFieldSeeder extends Seeder
@@ -99,6 +100,15 @@ class DocumentFieldSeeder extends Seeder
                 ['name' => 'Photocopy of College Diploma or Transcript of Records',        'code' => 'CONS_05', 'input_type' => 'file'],
                 ['name' => 'Professional License (PRC ID)',                                'code' => 'CONS_06', 'input_type' => 'file'],
             ],
+
+            // ── Practitioner / Consultant Renewal Requirements (AF-PCR-A2)
+            // The same checklist for both types, under each type's own codes:
+            // PRAC_R00 / CONS_R00 is the generated renewal form, the others
+            // the uploads (items 2 – 7; item 1, the photo, is printed on the
+            // form). Items 6 – 7 are asked only after a change of employer
+            // or position.
+            'PRAC_RENEWAL_DOCS' => $this->renewalFields('practitioner'),
+            'CONS_RENEWAL_DOCS' => $this->renewalFields('consultant'),
         ];
 
         foreach ($fields as $typeCode => $typeFields) {
@@ -118,5 +128,25 @@ class DocumentFieldSeeder extends Seeder
                 );
             }
         }
+    }
+
+    /** One type's renewal checklist, from PractitionerApplicationService::RENEWAL_DOCUMENTS. */
+    private function renewalFields(string $type): array
+    {
+        $fields = [[
+            'name'       => 'Renewal Application Form (DOLE-BWC AF-PCR-A2)',
+            'code'       => PractitionerApplicationService::RENEWAL_FORM_CODES[$type],
+            'input_type' => 'file',
+        ]];
+
+        foreach (PractitionerApplicationService::RENEWAL_DOCUMENTS as $code => [$title]) {
+            $fields[] = [
+                'name'       => $title,
+                'code'       => PractitionerApplicationService::renewalDocumentCode($type, $code),
+                'input_type' => 'file',
+            ];
+        }
+
+        return $fields;
     }
 }

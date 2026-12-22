@@ -97,8 +97,10 @@ class TestApplicationSeeder extends Seeder
                 'remarks' => 'New registration submitted and awaiting evaluation process.',
             ]);
 
-            // 5. Create Documents
-            $documentFields = DocumentField::all();
+            // 5. Create Documents — FATPro's checklist only: the system's fields
+            // also hold the OSH Practitioner and Consultant requirements. Queried,
+            // not cached, so a cache left from before migrate:fresh can't give old ids.
+            $documentFields = DocumentField::whereHas('documentType', fn ($q) => $q->forAccreditationType($fatproTypeId))->get();
             foreach ($documentFields as $field) {
                 // Create User Document
                 $value = null;
@@ -224,8 +226,8 @@ class TestApplicationSeeder extends Seeder
             }
         }
 
-        // 5. Create Approved Documents
-        $documentFields = DocumentField::all();
+        // 5. Create Approved Documents — FATPro's checklist only (see above).
+        $documentFields = DocumentField::whereHas('documentType', fn ($q) => $q->forAccreditationType($fatproTypeId))->get();
         foreach ($documentFields as $field) {
             $value = null;
             $filePath = null;

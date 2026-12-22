@@ -24,10 +24,14 @@
         <p class="value-status">{{ $currentStatus }}</p>
     </div>
 
+    @if($trackUrl ?? null)
+    <p>You can follow your application and act on any update by logging in to your applicant portal.</p>
+    @else
     <p>You can use your tracking number to check for updates on your application using our tracking page.</p>
+    @endif
 
     <div class="btn-wrap">
-        <a href="{{ route('track') . '?tracking_number=' . $trackingNumber }}" class="btn-primary">
+        <a href="{{ ($trackUrl ?? null) ?: route('track') . '?tracking_number=' . $trackingNumber }}" class="btn-primary">
             Track Application Status
         </a>
     </div>

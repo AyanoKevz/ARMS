@@ -43,6 +43,8 @@
                         <form id="graduateRequestForm" method="POST" action="{{ route('graduates.request.store') }}" novalidate>
                             @csrf
 
+                            @include('partials.honeypot')
+
                             <div class="mb-3">
                                 <label for="name" class="form-label fw-semibold">Full Name <span class="text-danger">*</span></label>
                                 <input type="text" class="form-control @error('name') is-invalid @enderror" id="name"
@@ -78,6 +80,8 @@
                                 <div class="invalid-feedback">{{ $message }}</div>
                                 @enderror
                             </div>
+
+                            @include('partials.turnstile')
 
                             <p class="text-muted mb-3" style="font-size:.78rem;line-height:1.5;">
                                 <i class="bi bi-shield-lock me-1"></i>

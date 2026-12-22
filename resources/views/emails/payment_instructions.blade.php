@@ -75,7 +75,7 @@
 
     <div class="btn-wrap">
         @if ($application->application_type === 'new')
-            <a href="{{ url('/track-application?tracking_number=' . $application->tracking_number) }}" class="btn-primary">
+            <a href="{{ $application->applicantTrackingUrl() }}" class="btn-primary">
                 Submit Payment Details
             </a>
         @else

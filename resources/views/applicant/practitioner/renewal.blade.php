@@ -8,15 +8,19 @@
 
     The new-application form (landing/partials/practitioner/form) in its
     renewal mode, filled in with the answers of the application that earned
-    the accreditation. What the AF-PCR-A2 does not ask again is shown locked.
-    "Review Details" renders the AF-PCR-A2 from the form; it cannot be
-    submitted yet.
+    the accreditation. What the AF-PCR-A2 does not ask again is shown locked
+    (and carried over on submission). "Review Details" renders the AF-PCR-A2
+    from the form; Submit posts it (practitioner-renewal.js, with the upload
+    progress) to PractitionerRenewalController::store. Once submitted, the
+    renewal is followed on renewal_status.blade.php.
 --}}
 @push('styles')
 <link rel="stylesheet" href="{{ \App\Support\AssetVersion::url('css/af-pcn-a1.css') }}">
 <link rel="stylesheet" href="{{ \App\Support\AssetVersion::url('css/practitioner-renewal.css') }}">
+<link rel="stylesheet" href="{{ \App\Support\AssetVersion::url('css/missing-fields.css') }}">
 @endpush
 @push('scripts')
+<script src="{{ \App\Support\AssetVersion::url('js/missing-fields.js') }}" defer></script>
 <script src="{{ \App\Support\AssetVersion::url('js/practitioner-form.js') }}" defer></script>
 <script src="{{ \App\Support\AssetVersion::url('js/practitioner-renewal.js') }}" defer></script>
 @endpush
@@ -47,50 +51,13 @@
     </div>
 @else
 <div class="prac-renewal">
-    <div class="pr-soon">
-        <i class="fas fa-info-circle"></i>
-        <div>
-            <strong>Online submission of renewals is not yet available.</strong>
-            You can already fill in your renewal form and review it as the DOLE-BWC AF-PCR-A2 application form it
-            will generate. Submitting it opens soon.
-        </div>
-    </div>
+    @include('applicant.practitioner._renewal_flash')
 
-    {{-- The box beside the renewal choice on the AF-PCR-A2. --}}
-    <div class="x_panel">
-        <div class="x_title">
-            <h2><i class="fas fa-award me-2 pr-gold"></i> Accreditation to Renew</h2>
-            <div class="clearfix"></div>
-        </div>
-        <div class="x_content">
-            <div class="row text-center text-md-start">
-                <div class="col-md mb-2 mb-md-0 border-end">
-                    <p class="pr-label">Renewal of Accreditation as</p>
-                    <p class="pr-value">{{ $accreditation->application?->accreditationTitle() ?? 'OSH Practitioner' }}</p>
-                </div>
-                <div class="col-md mb-2 mb-md-0 border-end">
-                    <p class="pr-label">Accreditation No.</p>
-                    <p class="pr-value is-number">{{ $details['number'] }}</p>
-                </div>
-                <div class="col-md mb-2 mb-md-0 border-end">
-                    <p class="pr-label">Date Accredited</p>
-                    <p class="pr-value">{{ $details['accredited'] }}</p>
-                </div>
-                <div class="col-md mb-2 mb-md-0 border-end">
-                    <p class="pr-label">Date of Last Renewal</p>
-                    <p class="pr-value">{{ $details['last_renewal'] }}</p>
-                </div>
-                <div class="col-md">
-                    <p class="pr-label">Validity</p>
-                    <p class="pr-value">{{ $details['validity'] }}</p>
-                </div>
-            </div>
-        </div>
-    </div>
+    @include('applicant.partials.current_accreditation', ['accreditation' => $accreditation, 'dates' => $dates])
 
     <div class="x_panel">
         <div class="x_title">
-            <h2><i class="fas fa-file-signature me-2 pr-gold"></i> Renewal Application Form <small>DOLE-BWC AF-PCR-A2</small></h2>
+            <h2>Renewal Application Form <small>DOLE-BWC AF-PCR-A2</small></h2>
             <div class="clearfix"></div>
         </div>
         <div class="x_content">
@@ -103,7 +70,8 @@
                 </span>
             </div>
 
-            <form id="practitionerRenewalForm" novalidate>
+            <form id="practitionerRenewalForm" action="{{ route('applicant.practitioner.renewal.store') }}" method="POST"
+                  enctype="multipart/form-data" novalidate>
                 @csrf
 
                 <p class="form-section-title">Step 1 &mdash; Personal Information</p>
@@ -136,16 +104,22 @@
                     'previewUrl' => route('applicant.practitioner.renewal.preview'),
                 ])
 
+                {{-- Review Details with required fields still empty or wrong:
+                     each listed here, a link to the field (missing-fields.js). --}}
+                <div id="renewalMissingFields" class="mf-box" role="alert" aria-live="polite" hidden></div>
+
+                {{-- What the server sent back: a validation list, or why it was refused. --}}
+                <div id="renewalSubmitErrors" class="alert alert-danger" role="alert" hidden></div>
+
                 <div class="pr-actions">
                     <button type="button" class="btn btn-primary fw-semibold px-4" data-renewal-review>
                         <i class="bi bi-eye me-1"></i> Review Details
                     </button>
-                    <span class="d-inline-block" tabindex="0" title="Online submission of renewals is not yet available.">
-                        <button type="button" class="btn btn-success fw-semibold px-4" disabled>
-                            <i class="bi bi-send me-1"></i> Submit Renewal Application
-                        </button>
-                    </span>
-                    <span class="pr-actions-note">Submission is not yet available.</span>
+                    <button type="submit" class="btn btn-success fw-semibold px-4" data-renewal-submit>
+                        <span class="spinner-border spinner-border-sm me-1" data-renewal-spinner hidden></span>
+                        <i class="bi bi-send me-1"></i> Submit Renewal Application
+                    </button>
+                    <span class="pr-actions-note">Review the generated AF-PCR-A2 before you submit.</span>
                 </div>
             </form>
         </div>
@@ -154,7 +128,7 @@
     {{-- Review Details: the AF-PCR-A2 rendered from the form (practitioner-renewal.js). --}}
     <div class="x_panel" id="renewalReview" hidden>
         <div class="x_title">
-            <h2><i class="fas fa-file-alt me-2 pr-gold"></i> Review Details</h2>
+            <h2>Review Details</h2>
             <button type="button" class="btn btn-outline-secondary btn-sm float-end" data-renewal-back>
                 <i class="bi bi-arrow-left me-1"></i> Back to the form
             </button>
@@ -162,6 +136,11 @@
         </div>
         <div class="x_content" data-renewal-review-body></div>
     </div>
+
+    {{-- Item 5's full list, opened from its "View list". Kept outside the
+         panels: an .x_panel moves on hover (transform), which would put a
+         modal inside it under its own backdrop. --}}
+    @include('landing.partials.practitioner.proof_of_osh_modal', ['modalId' => 'proofOfOshModal'])
 </div>
 @endif
 @endsection

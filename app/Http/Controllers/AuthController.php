@@ -28,6 +28,20 @@ class AuthController extends Controller
             // second login being refused.
             if ($user->role && in_array(strtolower($user->role->name), ['admin', 'super admin'], true)) {
                 Auth::logoutOtherDevices($credentials['password']);
+
+                // Laravel records the password hash in the session as it signs
+                // in, i.e. BEFORE the re-hash above. Record the new one, or this
+                // very session no longer matches and is signed out on its next
+                // click along with the others.
+                // (Older Laravel kept the plain hash, which the newer check
+                // still accepts, so this holds before and after an update.)
+                $guard = Auth::guard();
+                $request->session()->put(
+                    'password_hash_' . Auth::getDefaultDriver(),
+                    method_exists($guard, 'hashPasswordForCookie')
+                        ? $guard->hashPasswordForCookie($user->getAuthPassword())
+                        : $user->getAuthPassword()
+                );
             }
 
             return self::redirectAuthenticatedUser($user, $request);

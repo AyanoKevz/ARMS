@@ -101,34 +101,6 @@
 <script src="https://cdn.datatables.net/1.13.7/js/dataTables.bootstrap5.min.js"></script>
 <script src="https://cdn.datatables.net/buttons/2.4.2/js/dataTables.buttons.min.js"></script>
 <script src="https://cdn.datatables.net/buttons/2.4.2/js/buttons.bootstrap5.min.js"></script>
-<script src="{{ asset('js/table-component.js') }}?v={{ filemtime(public_path('js/table-component.js')) }}"></script>
-<script>
-$(function () {
-    var $table = $('#graduate_visitors_table');
-
-    var table = window.initServerTable('#graduate_visitors_table', {
-        ajaxUrl: $table.data('url'),
-        order: [[0, 'desc']],
-        extraData: function () {
-            return { status_filter: $('#visitorStatusFilter').val() || '' };
-        },
-        columns: [
-            { orderable: true },
-            { orderable: true },
-            { orderable: true },
-            { orderable: false },
-            { orderable: true },
-            { orderable: false }
-        ]
-    });
-
-    // Same row as "Show N entries", after it.
-    $('#graduate_visitors_table_wrapper .dt-toolbar-left').append($('#visitorStatusFilterWrap'));
-
-    $('#visitorStatusFilter').on('change', function () {
-        $(this).toggleClass('is-active', $(this).val() !== '');
-        table.draw();
-    });
-});
-</script>
+<script src="{{ \App\Support\AssetVersion::url('js/table-component.js') }}"></script>
+<script src="{{ \App\Support\AssetVersion::url('js/graduate-visitors.js') }}"></script>
 @endpush

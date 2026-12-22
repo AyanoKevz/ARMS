@@ -18,11 +18,13 @@ use App\Models\OrganizationProfile;
 use App\Models\PendingRegistration;
 use App\Models\User;
 use App\Models\UserDocument;
+use App\Rules\Turnstile;
 use App\Services\CacheService;
 use App\Services\PractitionerApplicationService;
 use App\Services\PractitionerArchiveService;
 use App\Support\AdminAccess;
 use App\Support\ApplicantStoragePath;
+use App\Support\Honeypot;
 use App\Support\PhLocations;
 use App\Support\PractitionerForm;
 use Illuminate\Http\Request;
@@ -89,6 +91,18 @@ class RegistrationController extends Controller
     // ─────────────────────────────────────────────────────────────
     public function store(Request $request)
     {
+        // ── Bots: the hidden trap, answered as if the link was sent ──
+        if (Honeypot::caught($request, 'Registration')) {
+            return response()->json([
+                'status'  => 'pending',
+                'message' => 'A verification link has been sent to your email. Please check your inbox to complete your registration.',
+                'email'   => (string) $request->input('email'),
+            ]);
+        }
+
+        // ── Bots: Cloudflare's check, before anything heavier runs ──
+        $request->validate([Turnstile::FIELD => Turnstile::rules()]);
+
         // ── Guard: PHP silently drops files beyond max_file_uploads ──
         if (isset($_SERVER['CONTENT_TYPE']) && str_contains($_SERVER['CONTENT_TYPE'], 'multipart/form-data')) {
             $maxUploads = (int) ini_get('max_file_uploads');
@@ -242,7 +256,7 @@ class RegistrationController extends Controller
             'fax.regex'                => 'The facsimile number must be a valid 10-digit number (e.g. 0281234567).',
             'rep_contact_number.regex' => 'The representative contact number must be a valid PH mobile number (e.g. 09171234567 or +639171234567).',
             'region.in'                => 'Choose a region from the list.',
-        ], $isPractitioner ? $this->practitioners->attributes() : []);
+        ] + ($isPractitioner ? $this->practitioners->messages() : []), $isPractitioner ? $this->practitioners->attributes() : []);
 
         // ── Generate token ─────────────────────────────────────────
         $token = Str::random(64);

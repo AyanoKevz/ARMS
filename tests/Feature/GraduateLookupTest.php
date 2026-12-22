@@ -141,6 +141,63 @@ test('the request form requires every field', function () {
     Mail::assertNothingSent();
 });
 
+test('a spam bot\'s link in the name is refused, and nothing is recorded or e-mailed', function () {
+    // More tries than the form's 5 a minute.
+    $this->withoutMiddleware(\Illuminate\Routing\Middleware\ThrottleRequests::class);
+
+    // As received on the live site.
+    $this->post(route('graduates.request.store'), [
+        'name'         => '* * * <a href="https://myxa.cc/">SCAM SERVICE 24/7</a> * * * hs=c9aae0b6939ec2cdcfeddc9c5b306503* xxx*',
+        'organization' => 'Acme',
+        'email'        => 'someone@example.com',
+        'purpose'      => 'Testing',
+    ])->assertSessionHasErrors(['name' => 'Enter your full name using letters only.']);
+
+    foreach (['organization', 'purpose'] as $field) {
+        foreach (['Visit https://spam.example', 'see www.spam.example', '<b>bold</b>'] as $value) {
+            $this->post(route('graduates.request.store'), [
+                'name' => 'Ana Visitor', 'organization' => 'Acme', 'email' => 'someone@example.com', 'purpose' => 'Testing',
+                $field => $value,
+            ])->assertSessionHasErrors($field);
+        }
+    }
+
+    expect(GraduateVisitor::count())->toBe(0);
+    Mail::assertNothingSent();
+});
+
+test('a bot that fills the hidden field is told the link was sent, but nothing is recorded or e-mailed', function () {
+    $this->get(route('graduates.request'))
+        ->assertSee('class="hp-field"', false)
+        ->assertSee('name="' . \App\Support\Honeypot::FIELD . '"', false);
+
+    $this->post(route('graduates.request.store'), [
+        'name'         => 'Ana Visitor',
+        'organization' => 'Acme Hiring Co',
+        'email'        => 'bot@example.com',
+        'purpose'      => 'Verifying an applicant',
+        \App\Support\Honeypot::FIELD => 'https://spam.example',
+    ])->assertRedirect(route('graduates.request'))
+        ->assertSessionHas('sent_to', 'bot@example.com');
+
+    expect(GraduateVisitor::count())->toBe(0);
+    Mail::assertNothingSent();
+});
+
+test('real names still go through: ñ, accents, apostrophes, hyphens, initials and suffixes', function () {
+    foreach (["José Peña-Santos", "Ma. Cristina D'Souza", 'Juan Dela Cruz Jr.', "Renée O’Brien"] as $i => $name) {
+        $this->post(route('graduates.request.store'), [
+            'name'         => $name,
+            'organization' => 'Acme Hiring Co. (Main Branch) & Sons',
+            'email'        => "visitor{$i}@example.com",
+            'purpose'      => "Verifying an applicant's first aid training — batch #3",
+        ])->assertSessionHasNoErrors();
+    }
+
+    expect(GraduateVisitor::count())->toBe(4);
+    Mail::assertSent(GraduateLookupAccessEmail::class, 4);
+});
+
 test('the search page cannot be opened without a verified link', function () {
     $this->get(route('graduates.search', ['q' => 'anything']))
         ->assertRedirect(route('graduates.request'));
@@ -252,7 +309,16 @@ test('HCD admins see the visitor log with what each visitor searched', function 
 
     $teamLead = User::where('email', 'hcdarms2026@gmail.com')->firstOrFail();
 
-    $this->actingAs($teamLead)->get(route('admin.hcd.graduate_visitors.index'))->assertOk();
+    // The table is built by graduate-visitors.js. This page does not load
+    // DataTables' print script, and asking for a print button without it
+    // stopped the table from building at all: the log looked empty.
+    $this->actingAs($teamLead)->get(route('admin.hcd.graduate_visitors.index'))
+        ->assertOk()
+        ->assertSee('js/graduate-visitors.js', false)
+        ->assertDontSee('buttons.print', false);
+
+    expect(file_get_contents(public_path('js/graduate-visitors.js')))->toContain('print: false')
+        ->and(file_get_contents(public_path('js/table-component.js')))->toContain('$.fn.dataTable.ext.buttons.print');
 
     $json = $this->actingAs($teamLead)
         ->getJson(route('admin.hcd.graduate_visitors.data', ['draw' => 1]))
