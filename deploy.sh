@@ -27,10 +27,16 @@ cd "$(dirname "$0")"
 echo "[ARMS] Starting production deployment..."
 
 echo "[1/6] Installing Composer dependencies (no dev)..."
-# --no-scripts: Hostinger's PHP has proc_open turned off, so Composer cannot
-# start `php artisan` itself after installing ("The Process class relies on
-# proc_open"). The same artisan commands run directly below instead.
+# --no-scripts: on Hostinger, Composer runs without proc_open (plain `php`
+# has it), so it cannot start `php artisan` itself after installing ("The
+# Process class relies on proc_open"). The same artisan commands run directly
+# below instead.
 composer install --no-dev --optimize-autoloader --no-interaction --no-scripts
+# What Composer's skipped script does first: forget Laravel's saved package,
+# provider and config lists. Otherwise they still name dev-only packages
+# Composer just removed (e.g. Collision) and artisan stops with "Class ...
+# not found" before it can rebuild them.
+rm -f bootstrap/cache/packages.php bootstrap/cache/services.php bootstrap/cache/config.php
 php artisan package:discover
 php artisan storage:persistent
 
