@@ -27,7 +27,12 @@ cd "$(dirname "$0")"
 echo "[ARMS] Starting production deployment..."
 
 echo "[1/6] Installing Composer dependencies (no dev)..."
-composer install --no-dev --optimize-autoloader --no-interaction
+# --no-scripts: Hostinger's PHP has proc_open turned off, so Composer cannot
+# start `php artisan` itself after installing ("The Process class relies on
+# proc_open"). The same artisan commands run directly below instead.
+composer install --no-dev --optimize-autoloader --no-interaction --no-scripts
+php artisan package:discover
+php artisan storage:persistent
 
 echo "[2/6] Running pending migrations..."
 php artisan migrate --force --no-interaction
