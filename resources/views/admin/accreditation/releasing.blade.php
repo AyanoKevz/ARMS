@@ -7,7 +7,7 @@
 <link rel="stylesheet" href="https://cdn.datatables.net/1.13.7/css/dataTables.bootstrap5.min.css">
 <link rel="stylesheet" href="https://cdn.datatables.net/buttons/2.4.2/css/buttons.bootstrap5.min.css">
 <link rel="stylesheet" href="https://cdn.datatables.net/responsive/2.5.0/css/responsive.bootstrap5.min.css">
-<link rel="stylesheet" href="{{ asset('css/table-component.css') }}">
+<link rel="stylesheet" href="{{ \App\Support\AssetVersion::url('css/table-component.css') }}">
 <style>
     .cert-badge {
         font-size: 0.72rem;
@@ -155,7 +155,7 @@
 <script src="https://cdn.datatables.net/buttons/2.4.2/js/buttons.print.min.js"></script>
 
 {{-- Reusable Table Component JS --}}
-<script src="{{ asset('js/table-component.js') }}"></script>
+<script src="{{ \App\Support\AssetVersion::url('js/table-component.js') }}"></script>
 <script>
     $(document).ready(function() {
         if ($.fn.DataTable.isDataTable('#releasing_table')) {
